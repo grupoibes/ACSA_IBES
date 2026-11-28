@@ -2,7 +2,7 @@
 set -eu
 dropdb --if-exists certificacao_ibes
 createdb certificacao_ibes
-for arquivo in db/migrations/*.sql; do
+for arquivo in supabase/migrations/*.sql; do
   psql -v ON_ERROR_STOP=1 -d certificacao_ibes -f "$arquivo"
 done
 psql -v ON_ERROR_STOP=1 -d certificacao_ibes -f db/test/decisoes.sql

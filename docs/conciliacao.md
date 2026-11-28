@@ -23,17 +23,17 @@ Cada linha liga a resposta da [seção 5F](mapeamento-manual.md) ao banco, à fu
 
 | Arquivo | Conteúdo |
 | --- | --- |
-| `db/migrations/20261026_01_catalogo_me5.sql` | Manual, limiares, padrões, referência de 144, mínimo inteiro, perfil da sessão. |
-| `db/migrations/20261026_02_projeto_diagnostico.sql` | Projeto, diagnóstico e não aplicáveis. |
-| `db/migrations/20261026_03_avaliacoes_rodada.sql` | Rodada, conformidade sem Ausente, evidência que não se apaga. |
-| `db/migrations/20261026_04_historico_estados.sql` | Estados terminais e histórico. |
-| `db/migrations/20261026_05_resolucao_comite.sql` | Resolução do comitê do IBES: decisão, pontuação, nível, data e documento. |
-| `db/migrations/20261026_06_rls.sql` | Papel `app_sessao` e policies. |
-| `db/migrations/20261026_07_calcular_nivel.sql` | Nível e lista visível por perfil. |
-| `db/migrations/20261026_08_amostra.sql` | Doze padrões de demonstração e o projeto Serra Verde. Não é o catálogo oficial. |
-| `db/migrations/20261027_01_comite_ibes.sql` | Perfil `membro_comite`, pareceres e alinhamento da resolução. |
-| `db/migrations/20261027_02_importacao_arquivos.sql` | Lote de CSV ou JSON exportado, com anexos. Formato de entrada nulo, PENDENTE IBES. |
-| `db/migrations/20261027_03_auditoria_regras_nivel.sql` | `auditoria` só com insert. `regras_nivel` com a tabela do v0.3 (Grupo III em 40%). Desde `20261109_01_base_v051.sql`, `calcular_nivel` lê essa tabela. |
+| `supabase/migrations/20261026000001_catalogo_me5.sql` | Manual, limiares, padrões, referência de 144, mínimo inteiro, perfil da sessão. |
+| `supabase/migrations/20261026000002_projeto_diagnostico.sql` | Projeto, diagnóstico e não aplicáveis. |
+| `supabase/migrations/20261026000003_avaliacoes_rodada.sql` | Rodada, conformidade sem Ausente, evidência que não se apaga. |
+| `supabase/migrations/20261026000004_historico_estados.sql` | Estados terminais e histórico. |
+| `supabase/migrations/20261026000005_resolucao_comite.sql` | Resolução do comitê do IBES: decisão, pontuação, nível, data e documento. |
+| `supabase/migrations/20261026000006_rls.sql` | Papel `app_sessao` e policies. |
+| `supabase/migrations/20261026000007_calcular_nivel.sql` | Nível e lista visível por perfil. |
+| `supabase/migrations/20261026000008_amostra.sql` | Doze padrões de demonstração e o projeto Serra Verde. Não é o catálogo oficial. |
+| `supabase/migrations/20261027000001_comite_ibes.sql` | Perfil `membro_comite`, pareceres e alinhamento da resolução. |
+| `supabase/migrations/20261027000002_importacao_arquivos.sql` | Lote de CSV ou JSON exportado, com anexos. Formato de entrada nulo, PENDENTE IBES. |
+| `supabase/migrations/20261027000003_auditoria_regras_nivel.sql` | `auditoria` só com insert. `regras_nivel` com a tabela do v0.3 (Grupo III em 40%). Desde `20261109000001_base_v051.sql`, `calcular_nivel` lê essa tabela. |
 
 `db/test/decisoes.sql` percorre a amostra: nível Ótima, Grupo II com mínimo 1 em vez de 2, lista vazia de não aplicáveis para o gestor, recusa de estado terminal, evidência que não some, origem diferente de `diagnostico` rejeitada e Grupo III fora da manutenção.
 
@@ -70,6 +70,6 @@ O pedido está em [prompt-v0.5.md](prompt-v0.5.md). O HTML está em `referencia/
 - Consenso do comitê em `src/lib/regras/comite.ts`: três pareceres com o mesmo voto. Sem consenso, a resolução fica bloqueada (`SEM_CONSENSO`). PENDÊNCIA 34.
 - Uma janela de 12 meses desde a abertura, em `prazoAutoavaliacao`. Manutenção +30 e recertificação +60 contam da certificação. `manuais.prazo_autoavaliacao_meses` nasce em 12. Não há coluna de um segundo prazo.
 - Universo em `src/lib/regras/universo.ts`: núcleo + anexos do projeto − N/A do manual − N/A do diagnóstico. O percentual do nível incide sobre esse conjunto. O Diagnóstico não altera `nao_se_aplica_manual`.
-- `db/migrations/20261102_01_manuais_v05.sql` cria âmbito, critério, anexo, elemento, requisito, prova e o staging de projetos. Requisitos ficam sob RLS dos perfis IBES. Desde 09/11, `calcular_nivel` lê `regras_nivel` e aceita o manual importado, inclusive ME 2 1_05. O 144 não é denominador.
+- `supabase/migrations/20261102000001_manuais_v05.sql` cria âmbito, critério, anexo, elemento, requisito, prova e o staging de projetos. Requisitos ficam sob RLS dos perfis IBES. Desde 09/11, `calcular_nivel` lê `regras_nivel` e aceita o manual importado, inclusive ME 2 1_05. O 144 não é denominador.
 - A tela `/importar-manual` lê a planilha, mostra o resumo e só então confirma. Nesta homologação a confirmação não grava no Postgres. A planilha de teste é fictícia (ME 0 0_00).
 - Arquivo novo: até 25 MB, caminho `projeto/{id}/documentos/{doc}/v{n}/{arquivo}`, URL assinada por 120 segundos. O lote histórico não passa por esse limite, não tem o arquivo renomeado e compartilha objeto quando o SHA-256 repete. A extração de 02/11 contou 112.009 arquivos, cerca de 97 GB. O plano Supabase Pro tem 100 GB.
