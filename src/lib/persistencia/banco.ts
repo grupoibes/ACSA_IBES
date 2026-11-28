@@ -1,5 +1,6 @@
 import type { Candidatura } from "@/domain/candidatura";
 import {
+  hojeBrasil,
   linhaDoProjeto,
   type DocumentoRegistro,
   type LinhaAuditoria,
@@ -77,7 +78,9 @@ function texto(valor: unknown): string | null {
   return String(valor);
 }
 
+/** date chega como texto (ver criarRepoBancoDeUrl); timestamptz chega como Date e vira a data de Brasília. */
 function dataIso(valor: unknown): string {
+  if (valor instanceof Date) return hojeBrasil(valor);
   return String(valor).slice(0, 10);
 }
 
@@ -443,8 +446,15 @@ async function gravarVersao(banco: Banco, ator: Ator, documentoId: string, versa
 }
 
 export async function criarRepoBancoDeUrl(url: string): Promise<Repo> {
-  const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: url });
+  const { Pool, types } = await import("pg");
+  // Colunas date (OID 1082) ficam como "AAAA-MM-DD". O padrão do pg vira Date à meia-noite local e quebra as datas.
+  const pool = new Pool({
+    connectionString: url,
+    types: {
+      getTypeParser: ((oid: number, formato?: "text" | "binary") =>
+        oid === 1082 ? (valor: string) => valor : types.getTypeParser(oid, formato)) as typeof types.getTypeParser,
+    },
+  });
   return criarRepoBanco({
     async transacao(fn) {
       const cliente = await pool.connect();
