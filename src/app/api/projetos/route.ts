@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 
 export async function GET(pedido: Request) {
   const repo = await obterRepo();
-  const indice = await listarIndice(repo, atorDoPedido(pedido), hojeBrasil());
+  const indice = await listarIndice(repo, await atorDoPedido(pedido), hojeBrasil());
   return NextResponse.json(indice);
 }
 
@@ -18,7 +18,7 @@ export async function POST(pedido: Request) {
   const repo = await obterRepo();
   const corpo = (await pedido.json()) as EntradaCriacao;
   try {
-    const projeto = await criarProjeto(repo, corpo, atorDoPedido(pedido));
+    const projeto = await criarProjeto(repo, corpo, await atorDoPedido(pedido));
     return NextResponse.json({ modo: repo.modo, projeto }, { status: 201 });
   } catch (erro) {
     return responder(erro);

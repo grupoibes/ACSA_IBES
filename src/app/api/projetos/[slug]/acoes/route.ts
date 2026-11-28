@@ -37,7 +37,7 @@ type Corpo = {
 export async function POST(pedido: Request, contexto: { params: Promise<{ slug: string }> }) {
   const { slug } = await contexto.params;
   const repo = await obterRepo();
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   const corpo = (await pedido.json()) as Corpo;
   const extra: Record<string, string> = {};
   try {

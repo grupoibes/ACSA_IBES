@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 export async function POST(pedido: Request, contexto: { params: Promise<{ slug: string }> }) {
   const { slug } = await contexto.params;
   const repo = await obterRepo();
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   if (!podeDiagnosticar(ator.perfil)) {
     return NextResponse.json({ erro: "Somente backoffice e administrador registram o diagnóstico." }, { status: 403 });
   }

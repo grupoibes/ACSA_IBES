@@ -390,8 +390,16 @@ export function criarRepoBanco(banco: Banco): Repo {
       const aviso = resultado.rows[0]?.aviso;
       return aviso == null || aviso === "" ? null : String(aviso);
     },
+    async usuarioDaConta(authId, email) {
+      const resultado = await banco.transacao((query) => query(SQL_USUARIO_DA_CONTA, [authId, email]));
+      const linha = resultado.rows[0];
+      if (!linha) return null;
+      return { id: String(linha.id), nome: String(linha.nome), perfil: String(linha.perfil), ativo: linha.ativo === true };
+    },
   };
 }
+
+export const SQL_USUARIO_DA_CONTA = "select id, nome, perfil, ativo from app.usuario_da_conta($1::uuid, $2)";
 
 function dadosDoJson(bruto: unknown, padroes: Linha[]): DadosRodada {
   const json = (typeof bruto === "string" ? JSON.parse(bruto) : bruto ?? {}) as Record<string, unknown>;

@@ -14,8 +14,8 @@ export async function POST(pedido: Request, contexto: { params: Promise<{ id: st
   try {
     const candidatura =
       corpo.acao === "devolver"
-        ? await devolver(repo, id, corpo.motivo ?? "", atorDoPedido(pedido), em)
-        : await validar(repo, id, atorDoPedido(pedido), em);
+        ? await devolver(repo, id, corpo.motivo ?? "", await atorDoPedido(pedido), em)
+        : await validar(repo, id, await atorDoPedido(pedido), em);
     return NextResponse.json({ modo: repo.modo, candidatura });
   } catch (erro) {
     return responder(erro);

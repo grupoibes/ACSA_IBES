@@ -1,4 +1,5 @@
 import { podeLerDocumento, projetoDoCaminho, type MembroProjeto } from "@/domain/leituraDocumento";
+import { atorDaSessao, autenticacaoAtiva } from "@/lib/auth/supabase";
 
 export function mimePorNome(nome: string): string {
   const ext = nome.split(".").pop()?.toLowerCase() ?? "";
@@ -14,9 +15,16 @@ export function dispoeInline(mime: string): boolean {
   return mime === "application/pdf" || mime.startsWith("image/");
 }
 
-export function atorDoPedido(pedido: Request): { perfil: string; usuarioId: string | null } {
+/** Só no modo sem banco: o perfil escolhido na entrada chega pelos cabeçalhos. */
+export function atorDosCabecalhos(pedido: Request): { perfil: string; usuarioId: string | null } {
   const usuario = pedido.headers.get("x-acsas-usuario");
   return { perfil: pedido.headers.get("x-acsas-perfil") ?? "", usuarioId: usuario || null };
+}
+
+/** Com login real, ignora os cabeçalhos e lê a sessão do Supabase Auth. */
+export async function atorDoPedido(pedido: Request): Promise<{ perfil: string; usuarioId: string | null }> {
+  if (!autenticacaoAtiva()) return atorDosCabecalhos(pedido);
+  return atorDaSessao();
 }
 
 export async function responderLeitura(
@@ -31,7 +39,7 @@ export async function responderLeitura(
   if (!projetoId) {
     return Response.json({ erro: "Informe o caminho do arquivo." }, { status: 400 });
   }
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   const liberado = await deps.autorizar(projetoId, ator.perfil, ator.usuarioId);
   if (!liberado) {
     return Response.json({ erro: "Acesso negado a este arquivo." }, { status: 403 });

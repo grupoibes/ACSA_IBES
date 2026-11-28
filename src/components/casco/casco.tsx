@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { PERFIS_TELA, type PerfilTela } from "@/domain/demo";
+import { PERFIS_TELA } from "@/domain/demo";
 import { slugParaCodigo } from "@/domain/slug";
-import { cabecalhos, gravarAtor, lerAtor, sair } from "@/components/sessao/api";
+import { cabecalhos, consultarSessao, encerrarSessao, gravarAtor, lerAtor, sair, type AtorTela } from "@/components/sessao/api";
 
-type Contexto = { ator: PerfilTela; versao: number };
+type Contexto = { ator: AtorTela; versao: number };
 
 const Sessao = createContext<Contexto | null>(null);
 
@@ -35,7 +35,7 @@ const TELAS: Record<string, string> = {
 export function Casco({ children }: { children: ReactNode }) {
   const router = useRouter();
   const caminho = usePathname();
-  const [ator, setAtor] = useState<PerfilTela | null>(null);
+  const [ator, setAtor] = useState<AtorTela | null>(null);
   const [versao, setVersao] = useState(0);
   const [instituicao, setInstituicao] = useState("");
   const partes = caminho.split("/").filter(Boolean);
@@ -51,6 +51,19 @@ export function Casco({ children }: { children: ReactNode }) {
       return;
     }
     setAtor(atual);
+    if (!atual.autenticado) return;
+    let ativo = true;
+    consultarSessao()
+      .then((sessao) => {
+        if (ativo && !sessao.conta) {
+          sair();
+          router.replace("/");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      ativo = false;
+    };
   }, [router, versao]);
 
   useEffect(() => {
@@ -105,6 +118,12 @@ export function Casco({ children }: { children: ReactNode }) {
           <Link href="/migracao">Migração ACSA</Link>
           <Link href="/em-breve?tela=Testes v0.5">Testes v0.5</Link>
         </nav>
+        {ator.autenticado ? (
+          <div className="who">
+            <span>{ator.rotulo}</span>
+            <span className="muted">{PERFIS_TELA.find((item) => item.canonico === ator.canonico)?.rotulo ?? ator.canonico}</span>
+          </div>
+        ) : (
         <div className="who">
           <span id="papel-rotulo">Perfil (demonstração)</span>
           <select id="papel" aria-labelledby="papel-rotulo" value={ator.id} onChange={(evento) => trocarPerfil(evento.target.value)}>
@@ -124,12 +143,12 @@ export function Casco({ children }: { children: ReactNode }) {
             </optgroup>
           </select>
         </div>
+        )}
         <button
           type="button"
           className="btn sm"
           onClick={() => {
-            sair();
-            router.replace("/");
+            void encerrarSessao(ator).then(() => router.replace("/"));
           }}
         >
           Sair

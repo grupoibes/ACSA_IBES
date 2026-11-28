@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 export async function GET(pedido: Request, contexto: { params: Promise<{ slug: string }> }) {
   const { slug } = await contexto.params;
   const repo = await obterRepo();
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   try {
     const atual = await repo.projetoPorSlug(slug);
     if (!atual) throw new ErroHttp("Projeto não encontrado.", 404);

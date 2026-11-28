@@ -80,7 +80,11 @@ export type Repo = {
   semanasRestricao(): Promise<{ antes: number; depois: number }>;
   lerSegunda(projetoId: string, ator: Ator, hoje: string): Promise<import("@/lib/persistencia/segundaMemoria").PainelSegunda>;
   aplicarSegunda(projetoId: string, comando: import("@/lib/persistencia/segundaMemoria").ComandoSegunda, ator: Ator): Promise<string | null>;
+  /** Só no modo banco: acha o usuário da conta do Supabase Auth e liga pelo e-mail no primeiro login. */
+  usuarioDaConta?(authId: string, email: string): Promise<UsuarioConta | null>;
 };
+
+export type UsuarioConta = { id: string; nome: string; perfil: string; ativo: boolean };
 
 export class ErroHttp extends Error {
   constructor(

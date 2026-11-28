@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 
 export async function GET(pedido: Request) {
   const repo = await obterRepo();
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   try {
     const linhas = await repo.linhas(hojeBrasil());
     const primeiro = linhas[0];

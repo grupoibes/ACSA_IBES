@@ -10,7 +10,7 @@ export async function GET(pedido: Request, contexto: { params: Promise<{ slug: s
   const { slug } = await contexto.params;
   const ciclo = new URL(pedido.url).searchParams.get("ciclo") ?? undefined;
   try {
-    const painel = await obterPainel(await obterRepo(), slug, atorDoPedido(pedido), ciclo);
+    const painel = await obterPainel(await obterRepo(), slug, await atorDoPedido(pedido), ciclo);
     return NextResponse.json(painel);
   } catch (erro) {
     return responder(erro);

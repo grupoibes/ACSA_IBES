@@ -27,7 +27,7 @@ export async function GET(pedido: Request) {
 
 export async function POST(pedido: Request) {
   const repo = await obterRepo();
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   const form = await pedido.formData();
   const arquivo = form.get("arquivo");
   const projetoId = String(form.get("projetoId") ?? "");
@@ -91,7 +91,7 @@ export async function POST(pedido: Request) {
 
 export async function PATCH(pedido: Request) {
   const repo = await obterRepo();
-  const ator = atorDoPedido(pedido);
+  const ator = await atorDoPedido(pedido);
   const corpo = (await pedido.json()) as { documentoId?: string; projetoId?: string; classificacao?: string };
   if (!corpo.documentoId || !corpo.projetoId || !corpo.classificacao) {
     return NextResponse.json({ erro: "Informe o documento, o projeto e a classificação." }, { status: 400 });
