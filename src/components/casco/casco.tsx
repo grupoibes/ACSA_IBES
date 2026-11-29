@@ -105,8 +105,6 @@ export function Casco({ children }: { children: ReactNode }) {
           <img className="logo-img" src="/brand/ibes-emblema.png" alt="GRUPO IBES · Gerando valor para a saúde desde 2012" />
           <div className="prod">
             ACSAS IBES <span>MODERN</span>
-            <span className="envchip">Beta v0.5 · Tester</span>
-            <span className="envchip hom">Homologação</span>
           </div>
         </div>
         <nav className="mainnav" aria-label="Menu principal">
