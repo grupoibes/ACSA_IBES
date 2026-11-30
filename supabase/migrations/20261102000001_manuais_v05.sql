@@ -134,7 +134,7 @@ create table evidencias_arquivos (
 comment on table evidencias_arquivos is
   'N:N entre evidência e arquivo. O texto de área de melhoria do lote histórico fica em stg_doc_vinculos.descricao_area_melhoria.';
 
-create table stg_projetos (
+create table if not exists stg_projetos (
   idpry_acsa integer primary key,
   codigo text,
   manual_codigo text,

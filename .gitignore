@@ -45,3 +45,6 @@ next-env.d.ts
 
 # documentação local
 README.md
+
+# extração do ACSA (dados reais de saúde e de pessoas; LGPD)
+/_supabase/
