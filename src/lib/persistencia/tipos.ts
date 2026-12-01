@@ -58,6 +58,7 @@ export type Repo = {
   salvarCandidatura(candidatura: Candidatura, ator: Ator): Promise<void>;
   membros(projetoId: string): Promise<MembroProjeto[]>;
   projetosDoUsuario(usuarioId: string | null): Promise<string[]>;
+  projetosComAvaliacaoAtribuida(usuarioId: string): Promise<string[]>;
   documentos(projetoId: string): Promise<DocumentoRegistro[]>;
   hashes(projetoId: string): Promise<{ sha256: string; caminho: string }[]>;
   inserirDocumento(documento: DocumentoRegistro, ator: Ator): Promise<void>;

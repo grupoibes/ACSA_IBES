@@ -103,6 +103,17 @@ export function criarRepoSessao(estado: EstadoDemo = criarEstadoDemo()): Repo {
       if (!usuarioId) return [];
       return estado.membros.filter((item) => item.usuarioId === usuarioId).map((item) => item.projetoId);
     },
+    async projetosComAvaliacaoAtribuida(usuarioId) {
+      const projetos = new Set(
+        estado.membros.filter((membro) => membro.usuarioId === usuarioId).map((membro) => membro.projetoId),
+      );
+      const atuais = new Map(
+        [...estado.avaliacoes].sort((a, b) => a.rodada - b.rodada).map((avaliacao) => [avaliacao.projetoId, avaliacao]),
+      );
+      return [...atuais.values()]
+        .filter((avaliacao) => avaliacao.liderId === usuarioId || projetos.has(avaliacao.projetoId))
+        .map((avaliacao) => avaliacao.projetoId);
+    },
     async documentos(projetoId) {
       return estado.documentos.filter((item) => item.projetoId === projetoId).map(clonarDocumento);
     },

@@ -46,6 +46,17 @@ export async function obterFicha(repo: Repo, slug: string, ator: Ator) {
   return { projeto, documentos: await repo.documentos(projeto.id) };
 }
 
+export async function listarAvaliacoesAtribuidas(repo: Repo, ator: Ator, hoje: string) {
+  const perfil = perfilCanonico(ator.perfil);
+  if (!ator.usuarioId || !["avaliador_ibes", "avaliador_lider"].includes(perfil)) return [];
+
+  const projetos = new Set(await repo.projetosComAvaliacaoAtribuida(ator.usuarioId));
+  if (projetos.size === 0) return [];
+  return (await repo.linhas(hoje))
+    .filter((linha) => linha.abre && projetos.has(linha.id))
+    .map(({ codigo, cliente, manual, etapa }) => ({ codigo, cliente, manual, etapa }));
+}
+
 export async function criarProjeto(repo: Repo, entrada: EntradaCriacao, ator: Ator): Promise<ProjetoRegistro> {
   const perfil = perfilCanonico(ator.perfil);
   if (!podeCriarProjeto(perfil)) {

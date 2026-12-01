@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { PERFIS_TELA } from "@/domain/demo";
 import { slugParaCodigo } from "@/domain/slug";
 import { cabecalhos, consultarSessao, encerrarSessao, gravarAtor, lerAtor, sair, type AtorTela } from "@/components/sessao/api";
@@ -38,11 +38,18 @@ export function Casco({ children }: { children: ReactNode }) {
   const [ator, setAtor] = useState<AtorTela | null>(null);
   const [versao, setVersao] = useState(0);
   const [instituicao, setInstituicao] = useState("");
+  const [menuAberto, setMenuAberto] = useState(false);
+  const botaoMenu = useRef<HTMLButtonElement>(null);
+  const botaoFecharMenu = useRef<HTMLButtonElement>(null);
   const partes = caminho.split("/").filter(Boolean);
   const slug = partes[0] === "projetos" && partes[1] ? partes[1] : null;
   const codigo = codigoDoSlug(slug);
   const dentro = Boolean(codigo);
   const tela = telaDoProjeto(partes);
+
+  useEffect(() => {
+    if (menuAberto) botaoFecharMenu.current?.focus();
+  }, [menuAberto]);
 
   useEffect(() => {
     const atual = lerAtor();
@@ -92,8 +99,13 @@ export function Casco({ children }: { children: ReactNode }) {
 
   if (!ator) return <p className="wrap muted">Carregando…</p>;
 
+  function fecharMenu() {
+    setMenuAberto(false);
+    botaoMenu.current?.focus();
+  }
+
   const item = (href: string, rotulo: string, atual: boolean) => (
-    <Link href={href} aria-current={atual ? "page" : undefined}>
+    <Link href={href} aria-current={atual ? "page" : undefined} onNavigate={() => setMenuAberto(false)}>
       <span>{rotulo}</span>
     </Link>
   );
@@ -111,7 +123,9 @@ export function Casco({ children }: { children: ReactNode }) {
           <Link href="/projetos" aria-current={caminho === "/projetos" ? "page" : undefined}>
             Início
           </Link>
-          <Link href="/em-breve?tela=Avaliações">Avaliações</Link>
+          <Link href="/avaliacoes" aria-current={caminho === "/avaliacoes" ? "page" : undefined}>
+            Avaliações
+          </Link>
           <Link href="/em-breve?tela=Manutenção">Manutenção</Link>
           <Link href="/migracao">Migração ACSA</Link>
           <Link href="/em-breve?tela=Testes v0.5">Testes v0.5</Link>
@@ -156,6 +170,16 @@ export function Casco({ children }: { children: ReactNode }) {
         <div className="crumb">
           {dentro ? (
             <>
+              <button
+                ref={botaoMenu}
+                type="button"
+                className="btn sm menu-btn"
+                aria-controls="menu-do-projeto"
+                aria-expanded={menuAberto}
+                onClick={() => setMenuAberto(true)}
+              >
+                Menu do projeto
+              </button>
               <Link href="/projetos">Projetos</Link>
               <span className="sep" aria-hidden="true">
                 /
@@ -175,7 +199,17 @@ export function Casco({ children }: { children: ReactNode }) {
       </div>
       <div className="body">
         {dentro && slug ? (
-          <nav className="pmenu" aria-label="Menu do projeto">
+          <nav
+            id="menu-do-projeto"
+            className={menuAberto ? "pmenu open" : "pmenu"}
+            aria-label="Menu do projeto"
+            onKeyDown={(evento) => {
+              if (menuAberto && evento.key === "Escape") fecharMenu();
+            }}
+          >
+            <button ref={botaoFecharMenu} type="button" className="pmenu-fechar" onClick={fecharMenu}>
+              Fechar menu
+            </button>
             <h3>Projeto</h3>
             {item(`/projetos/${slug}`, "Ficha do projeto", tela === "ficha")}
             {item(`/projetos/${slug}/diagnostico`, "Diagnóstico e escopo", tela === "diagnostico")}
