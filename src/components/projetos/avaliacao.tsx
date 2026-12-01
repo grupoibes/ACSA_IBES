@@ -1,12 +1,25 @@
 "use client";
 
 import { useSegunda } from "@/components/projetos/useSegunda";
+import type { TipoAvaliacaoSegunda } from "@/domain/segunda";
+
+const TIPOS_AVALIACAO = {
+  certificacao: "Certificação",
+  manutencao: "Manutenção",
+  recertificacao: "Recertificação",
+} satisfies Record<TipoAvaliacaoSegunda, string>;
+
+function tipoInformado(valor: FormDataEntryValue | null): TipoAvaliacaoSegunda | undefined {
+  return valor === "certificacao" || valor === "manutencao" || valor === "recertificacao" ? valor : undefined;
+}
 
 export function Avaliacao({ slug }: { slug: string }) {
   const { painel, erro, aviso, enviar } = useSegunda(slug);
   if (erro) return <p className="note">{erro}</p>;
   if (!painel) return <p className="muted">Carregando a avaliação…</p>;
   const requisitos = painel.requisitos ?? [];
+  const avaliacao = painel.avaliacao;
+  const reagendamento = Boolean(avaliacao?.dataVisita);
   return (
     <>
       <div className="phead">
@@ -32,9 +45,23 @@ export function Avaliacao({ slug }: { slug: string }) {
           onSubmit={(evento) => {
             evento.preventDefault();
             const dados = new FormData(evento.currentTarget);
-            void enviar({ tipo: "agendar", dataVisita: String(dados.get("data") ?? ""), tipoAvaliacao: "certificacao" });
+            const dataVisita = String(dados.get("data") ?? "");
+            const tipoAvaliacao = reagendamento ? undefined : tipoInformado(dados.get("tipoAvaliacao"));
+            void enviar({ tipo: "agendar", dataVisita, tipoAvaliacao });
           }}
         >
+          {reagendamento && avaliacao ? (
+            <p>Tipo de avaliação: {TIPOS_AVALIACAO[avaliacao.tipo]}</p>
+          ) : (
+            <label className="field">
+              Tipo de avaliação
+              <select name="tipoAvaliacao" defaultValue={avaliacao?.tipo ?? "certificacao"} required>
+                {Object.entries(TIPOS_AVALIACAO).map(([tipo, rotulo]) => (
+                  <option key={tipo} value={tipo}>{rotulo}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="field">
             Data da visita
             <input name="data" aria-label="Data da visita" type="date" required defaultValue={painel.avaliacao?.dataVisita ?? ""} />

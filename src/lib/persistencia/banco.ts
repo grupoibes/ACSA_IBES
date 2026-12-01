@@ -250,6 +250,26 @@ export function criarRepoBanco(banco: Banco): Repo {
       );
       return resultado.rows.map((linha) => String(linha.projeto_id));
     },
+    async projetosComAvaliacaoAtribuida(usuarioId) {
+      const resultado = await banco.transacao((query) =>
+        query(
+          `select atual.projeto_id
+           from (
+             select distinct on (projeto_id) projeto_id, lider_id
+             from avaliacoes
+             order by projeto_id, rodada desc
+           ) atual
+           where atual.lider_id = $1::uuid or exists (
+             select 1 from projeto_membros membro
+             where membro.projeto_id = atual.projeto_id
+               and membro.usuario_id = $1::uuid
+               and membro.perfil in ('avaliador_ibes', 'avaliador_lider')
+           )`,
+          [usuarioId],
+        ),
+      );
+      return resultado.rows.map((linha) => String(linha.projeto_id));
+    },
     async documentos(projetoId) {
       const resultado = await banco.transacao((query) =>
         query(
