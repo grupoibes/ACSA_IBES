@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { PERFIS_TELA } from "@/domain/demo";
 import { slugParaCodigo } from "@/domain/slug";
-import { cabecalhos, consultarSessao, encerrarSessao, gravarAtor, lerAtor, sair, type AtorTela } from "@/components/sessao/api";
+import { atorDaConta, cabecalhos, consultarSessao, encerrarSessao, gravarAtor, lerAtor, sair, type AtorTela, type RespostaSessao } from "@/components/sessao/api";
 
 type Contexto = { ator: AtorTela; versao: number };
 
@@ -39,6 +39,8 @@ export function Casco({ children }: { children: ReactNode }) {
   const [versao, setVersao] = useState(0);
   const [instituicao, setInstituicao] = useState("");
   const [menuAberto, setMenuAberto] = useState(false);
+  const [trocandoPerfil, setTrocandoPerfil] = useState(false);
+  const [erroPerfil, setErroPerfil] = useState("");
   const botaoMenu = useRef<HTMLButtonElement>(null);
   const botaoFecharMenu = useRef<HTMLButtonElement>(null);
   const partes = caminho.split("/").filter(Boolean);
@@ -62,9 +64,14 @@ export function Casco({ children }: { children: ReactNode }) {
     let ativo = true;
     consultarSessao()
       .then((sessao) => {
-        if (ativo && !sessao.conta) {
+        if (!ativo) return;
+        if (!sessao.conta) {
           sair();
           router.replace("/");
+        } else {
+          const atualizado = atorDaConta(sessao.conta);
+          gravarAtor(atualizado);
+          setAtor(atualizado);
         }
       })
       .catch(() => undefined);
@@ -95,6 +102,26 @@ export function Casco({ children }: { children: ReactNode }) {
     gravarAtor(perfil);
     setAtor(perfil);
     setVersao((valor) => valor + 1);
+  }
+
+  async function trocarPerfilAutenticado(perfil: string) {
+    setTrocandoPerfil(true);
+    setErroPerfil("");
+    try {
+      const resposta = await fetch("/api/sessao", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ perfil }),
+      });
+      const corpo = (await resposta.json()) as RespostaSessao & { erro?: string };
+      if (!resposta.ok || !corpo.conta) throw new Error(corpo.erro ?? "Não foi possível trocar o perfil.");
+      gravarAtor(atorDaConta(corpo.conta));
+      // Remonta todas as telas com o perfil da nova sessão, inclusive dados já carregados.
+      window.location.reload();
+    } catch (erro) {
+      setErroPerfil(erro instanceof Error ? erro.message : "Não foi possível trocar o perfil.");
+      setTrocandoPerfil(false);
+    }
   }
 
   if (!ator) return <p className="wrap muted">Carregando…</p>;
@@ -133,7 +160,19 @@ export function Casco({ children }: { children: ReactNode }) {
         {ator.autenticado ? (
           <div className="who">
             <span>{ator.rotulo}</span>
-            <span className="muted">{PERFIS_TELA.find((item) => item.canonico === ator.canonico)?.rotulo ?? ator.canonico}</span>
+            {(ator.perfisDisponiveis?.length ?? 0) > 1 ? (
+              <select
+                aria-label="Perfil ativo"
+                value={ator.canonico}
+                disabled={trocandoPerfil}
+                onChange={(evento) => void trocarPerfilAutenticado(evento.target.value)}
+              >
+                {ator.perfisDisponiveis?.map((perfil) => (
+                  <option key={perfil} value={perfil}>{rotuloPerfil(perfil)}</option>
+                ))}
+              </select>
+            ) : <span className="muted">{rotuloPerfil(ator.canonico)}</span>}
+            {erroPerfil && <p role="alert">{erroPerfil}</p>}
           </div>
         ) : (
         <div className="who">
@@ -235,6 +274,11 @@ export function Casco({ children }: { children: ReactNode }) {
       </div>
     </Sessao.Provider>
   );
+}
+
+function rotuloPerfil(perfil: string): string {
+  if (perfil === "membro_comite") return "Membro do Comitê";
+  return PERFIS_TELA.find((item) => item.canonico === perfil)?.rotulo ?? perfil;
 }
 
 function telaDoProjeto(partes: string[]): string {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { autenticacaoAtiva, clienteServidor, contaDaSessao } from "@/lib/auth/supabase";
+import { cookies } from "next/headers";
+import { autenticacaoAtiva, clienteServidor, contaDaSessao, COOKIE_PERFIL } from "@/lib/auth/supabase";
 
 export const runtime = "nodejs";
 
@@ -19,6 +20,7 @@ export async function POST(pedido: Request) {
   const supabase = await clienteServidor();
   const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
   if (error) return NextResponse.json({ erro: "E-mail ou senha inválidos." }, { status: 401 });
+  (await cookies()).delete(COOKIE_PERFIL);
   const conta = await contaDaSessao();
   if (!conta) {
     await supabase.auth.signOut();
@@ -27,8 +29,24 @@ export async function POST(pedido: Request) {
   return NextResponse.json({ modo: "autenticado", conta });
 }
 
+export async function PATCH(pedido: Request) {
+  if (!autenticacaoAtiva()) return NextResponse.json({ erro: "Login real desligado." }, { status: 409 });
+  const conta = await contaDaSessao();
+  if (!conta) return NextResponse.json({ erro: "Entre novamente para trocar de perfil." }, { status: 401 });
+  const corpo = (await pedido.json().catch(() => null)) as { perfil?: string } | null;
+  const perfil = corpo?.perfil;
+  if (typeof perfil !== "string" || !conta.perfisDisponiveis.includes(perfil)) {
+    return NextResponse.json({ erro: "Perfil não autorizado para esta conta." }, { status: 403 });
+  }
+  (await cookies()).set(COOKIE_PERFIL, `${conta.usuarioId}:${perfil}`, {
+    httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/",
+  });
+  return NextResponse.json({ modo: "autenticado", conta: { ...conta, perfil } });
+}
+
 /** Sair. */
 export async function DELETE() {
   if (autenticacaoAtiva()) await (await clienteServidor()).auth.signOut();
+  (await cookies()).delete(COOKIE_PERFIL);
   return NextResponse.json({ ok: true });
 }

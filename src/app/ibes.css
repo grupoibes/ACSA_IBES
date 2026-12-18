@@ -12,7 +12,7 @@
   --shadow:0 6px 24px rgba(127,36,88,.05); --scrim:rgba(41,33,42,.45); --logo-bg:transparent;
   --hdr:linear-gradient(135deg,#FDF5F9 0%,#FFFFFF 60%,#FBF0F5 100%);
   --page-bg:linear-gradient(rgba(255,255,255,.28),rgba(255,255,255,.28)), url('/brand/ibes-fundo.jpg');
-  --f-sans:var(--font-plex),'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif; --f-mono:var(--font-plex-mono),'IBM Plex Mono',ui-monospace,Consolas,monospace;
+  --f-sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',sans-serif; --f-mono:'IBM Plex Mono',ui-monospace,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --brand-900:#2A1220; --brand-700:#F0A9CB; --brand-600:#E07FB0; --brand-100:#3A1C2D; --brand-050:#231520;
