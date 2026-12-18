@@ -273,9 +273,22 @@ export function criarRepoBanco(banco: Banco): Repo {
     async documentos(projetoId) {
       const resultado = await banco.transacao((query) =>
         query(
-          `select d.id, d.projeto_id, d.nome, d.classificacao, v.versao, v.arquivo_path, v.sha256, v.tamanho_bytes, v.mime
+          `with criterios_documento as (
+             select distinct ea.documento_id, c.codigo, c.nome
+             from evidencias e
+             join evidencias_arquivos ea on ea.evidencia_id = e.id
+             join padroes p on p.id = e.padrao_id
+             join criterios c on c.id = p.criterio_id
+             where e.projeto_id = $1::uuid
+           ), criterios_agrupados as (
+             select documento_id, jsonb_agg(jsonb_build_object('codigo', codigo, 'nome', nome) order by codigo, nome) as criterios
+             from criterios_documento
+             group by documento_id
+           )
+           select d.id, d.projeto_id, d.nome, d.classificacao, v.versao, v.arquivo_path, v.sha256, v.tamanho_bytes, v.mime, c.criterios
            from documentos d
            left join documento_versoes v on v.documento_id = d.id
+           left join criterios_agrupados c on c.documento_id = d.id
            where d.projeto_id = $1::uuid
            order by d.created_at, v.versao`,
           [projetoId],
@@ -284,12 +297,13 @@ export function criarRepoBanco(banco: Banco): Repo {
       const mapa = new Map<string, DocumentoRegistro>();
       for (const linha of resultado.rows) {
         const id = String(linha.id);
-        const documento = mapa.get(id) ?? {
+        const documento: DocumentoRegistro = mapa.get(id) ?? {
           id,
           projetoId: String(linha.projeto_id),
           nome: String(linha.nome),
           classificacao: String(linha.classificacao ?? "Procedimento"),
           versoes: [],
+          criterios: Array.isArray(linha.criterios) ? linha.criterios : [],
         };
         if (linha.versao != null) {
           documento.versoes.push(versaoDaLinha(linha));

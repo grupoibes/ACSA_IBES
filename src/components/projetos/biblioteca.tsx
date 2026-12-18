@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { CLASSES_DOCUMENTO, type DocumentoRegistro, type ProjetoRegistro } from "@/domain/demo";
 import { podeEnviarBiblioteca } from "@/domain/leituraDocumento";
 import { formatarData } from "@/domain/rotulos";
@@ -14,6 +14,7 @@ export function Biblioteca({ slug }: { slug: string }) {
   const [ficha, setFicha] = useState<Ficha | null>(null);
   const [erros, setErros] = useState<string[]>([]);
   const [aviso, setAviso] = useState("");
+  const [criterioSelecionado, setCriterioSelecionado] = useState("");
   const [preview, setPreview] = useState<{ nome: string; url: string; mime: string } | null>(null);
 
   async function carregar() {
@@ -32,6 +33,19 @@ export function Biblioteca({ slug }: { slug: string }) {
 
   if (!sessao || !ficha) return <p className="muted">Carregando a biblioteca…</p>;
   const envia = podeEnviarBiblioteca(sessao.ator.canonico);
+  const porCriterio = new Map<string, { nome: string; documentos: DocumentoRegistro[] }>();
+  for (const documento of ficha.documentos) {
+    const criterios = documento.criterios?.length
+      ? documento.criterios
+      : [{ codigo: "sem-criterio", nome: "Sem vínculo com critério" }];
+    for (const { codigo, nome } of criterios) {
+      const grupo = porCriterio.get(codigo) ?? { nome, documentos: [] };
+      grupo.documentos.push(documento);
+      porCriterio.set(codigo, grupo);
+    }
+  }
+  const criterios = [...porCriterio.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const filtro = porCriterio.has(criterioSelecionado) ? criterioSelecionado : "";
 
   async function enviar(arquivos: FileList | null, documentoId = "", versao = 1, classificacao = "Procedimento") {
     if (!arquivos?.length) return;
@@ -130,6 +144,19 @@ export function Biblioteca({ slug }: { slug: string }) {
       ))}
       {aviso ? <p className="note">{aviso}</p> : null}
       <div className="sec">
+        {criterios.length > 1 ? (
+          <label>
+            Critério de envio{" "}
+            <select value={filtro} onChange={(evento) => setCriterioSelecionado(evento.target.value)}>
+              <option value="">Todos os critérios</option>
+              {criterios.map(([codigo, grupo]) => (
+                <option key={codigo} value={codigo}>
+                  {codigo === "sem-criterio" ? grupo.nome : `${codigo} — ${grupo.nome}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <table className="tbl">
           <thead>
             <tr>
@@ -141,43 +168,52 @@ export function Biblioteca({ slug }: { slug: string }) {
             </tr>
           </thead>
           <tbody>
-            {ficha.documentos.map((documento) => {
-              const versao = documento.versoes.at(-1);
-              return (
-                <tr key={documento.id}>
-                  <td>{documento.nome}</td>
-                  <td>
-                    {envia ? (
-                      <select aria-label={`Classificação de ${documento.nome}`} value={documento.classificacao} onChange={(evento) => void reclassificar(documento.id, evento.target.value)}>
-                        {CLASSES_DOCUMENTO.map((classe) => (
-                          <option key={classe}>{classe}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      documento.classificacao
-                    )}
-                  </td>
-                  <td>{versao ? `v${versao.versao}` : "—"}</td>
-                  <td>{versao ? `${versao.nomeArquivo} · ${formatarData(new Date().toISOString())}` : "—"}</td>
-                  <td>
-                    <button type="button" className="btn sm" onClick={() => void ver(documento)}>
-                      Ver arquivo
-                    </button>
-                    {envia && versao ? (
-                      <label className="btn sm">
-                        Nova versão
-                        <input
-                          aria-label={`Nova versão de ${documento.nome}`}
-                          type="file"
-                          hidden
-                          onChange={(evento) => void enviar(evento.target.files, documento.id, versao.versao + 1, documento.classificacao)}
-                        />
-                      </label>
-                    ) : null}
-                  </td>
+            {criterios.filter(([codigo]) => !filtro || codigo === filtro).map(([codigo, grupo]) => (
+              <Fragment key={codigo}>
+                <tr>
+                  <th colSpan={5}>
+                    {codigo === "sem-criterio" ? grupo.nome : `${codigo} — ${grupo.nome}`} ({grupo.documentos.length})
+                  </th>
                 </tr>
-              );
-            })}
+                {grupo.documentos.map((documento) => {
+                  const versao = documento.versoes.at(-1);
+                  return (
+                    <tr key={documento.id}>
+                      <td>{documento.nome}</td>
+                      <td>
+                        {envia ? (
+                          <select aria-label={`Classificação de ${documento.nome}`} value={documento.classificacao} onChange={(evento) => void reclassificar(documento.id, evento.target.value)}>
+                            {CLASSES_DOCUMENTO.map((classe) => (
+                              <option key={classe}>{classe}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          documento.classificacao
+                        )}
+                      </td>
+                      <td>{versao ? `v${versao.versao}` : "—"}</td>
+                      <td>{versao ? `${versao.nomeArquivo} · ${formatarData(new Date().toISOString())}` : "—"}</td>
+                      <td>
+                        <button type="button" className="btn sm" onClick={() => void ver(documento)}>
+                          Ver arquivo
+                        </button>
+                        {envia && versao ? (
+                          <label className="btn sm">
+                            Nova versão
+                            <input
+                              aria-label={`Nova versão de ${documento.nome}`}
+                              type="file"
+                              hidden
+                              onChange={(evento) => void enviar(evento.target.files, documento.id, versao.versao + 1, documento.classificacao)}
+                            />
+                          </label>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </Fragment>
+            ))}
           </tbody>
         </table>
         {ficha.documentos.length === 0 ? <p className="muted">A biblioteca está vazia.</p> : null}
