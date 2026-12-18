@@ -1,5 +1,9 @@
 import { URL_ASSINADA_SEGUNDOS } from "./regras";
 
+export function caminhoAcsa(caminho: string): string | null {
+  return /^projeto\/[0-9a-f-]{36}\/documentos\/acsa\/([0-9]{4}-[0-9]{3}(?:_[A-Z0-9]{1,3})?(?:-C)?\/anexos\/[a-f0-9]{64}\.[a-z0-9]{1,10})$/i.exec(caminho)?.[1] ?? null;
+}
+
 export type StoragePort = {
   put(caminho: string, bytes: Uint8Array, mime: string): Promise<void>;
   get(caminho: string): Promise<Uint8Array | null>;
@@ -41,7 +45,9 @@ function storageSupabase(url: string, chave: string): StoragePort {
       return new Uint8Array(await resposta.arrayBuffer());
     },
     async signedUrl(caminho, segundos = URL_ASSINADA_SEGUNDOS) {
-      const resposta = await fetch(`${raiz}/storage/v1/object/sign/documentos/${caminho}`, {
+      const acsa = caminhoAcsa(caminho);
+      const objetoAssinado = acsa ? `acsa-migracao/${acsa}` : `documentos/${caminho}`;
+      const resposta = await fetch(`${raiz}/storage/v1/object/sign/${objetoAssinado}`, {
         method: "POST",
         headers: { authorization: `Bearer ${chave}`, "content-type": "application/json" },
         body: JSON.stringify({ expiresIn: segundos }),

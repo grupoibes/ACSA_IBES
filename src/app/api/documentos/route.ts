@@ -4,7 +4,7 @@ import { podeEnviarBiblioteca, podeLerDocumento } from "@/domain/leituraDocument
 import { clienteNaRestricao } from "@/domain/segunda";
 import { responderLeitura, atorDoPedido } from "@/lib/documentos/ler";
 import { receberArquivo } from "@/lib/documentos/receber";
-import { criarStorage } from "@/lib/documentos/storage";
+import { caminhoAcsa, criarStorage } from "@/lib/documentos/storage";
 import { responder } from "@/lib/http/responder";
 import { obterRepo } from "@/lib/persistencia/obter";
 import { reclassificar, registrarArquivo } from "@/lib/persistencia/servico";
@@ -21,6 +21,19 @@ export async function GET(pedido: Request) {
   return responderLeitura(pedido, {
     autorizar: async (projetoId, perfil, usuarioId) =>
       podeLerDocumento({ perfil, usuarioId, projetoId, membros: await repo.membros(projetoId) }),
+    redirecionar: async (projetoId, caminho) => {
+      if (!caminhoAcsa(caminho)) return null;
+      const existe = (await repo.hashes(projetoId)).some((versao) => versao.caminho === caminho);
+      if (!existe || storage.nome !== "supabase") return NextResponse.json({ erro: "Arquivo não encontrado." }, { status: 404 });
+      try {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: await storage.port.signedUrl(caminho), "Cache-Control": "private, no-store" },
+        });
+      } catch (erro) {
+        return responder(erro);
+      }
+    },
     ler: (caminho) => storage.port.get(caminho),
   });
 }
