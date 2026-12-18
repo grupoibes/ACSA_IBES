@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { receberArquivo } from "./receber";
 import { LIMITE_ARQUIVO_NOVO_BYTES, URL_ASSINADA_SEGUNDOS, arquivoNovoAceito, caminhoVersao } from "./regras";
-import { criarStorage, storageEmMemoria } from "./storage";
+import { caminhoAcsa, criarStorage, storageEmMemoria } from "./storage";
 
 describe("biblioteca", () => {
+  it("interpreta só caminhos históricos no formato usado pelo acervo ACSA", () => {
+    const prefixo = "projeto/11111111-1111-4111-8111-111111111111/documentos/acsa/";
+    const arquivo = `${"a".repeat(64)}.pdf`;
+    expect(caminhoAcsa(`${prefixo}2025-004/anexos/${arquivo}`)).toBe(`2025-004/anexos/${arquivo}`);
+    expect(caminhoAcsa(`${prefixo}2025-004/anexos/../../${arquivo}`)).toBeNull();
+    expect(caminhoAcsa(`${prefixo}2025-004/anexos/qualquer.pdf`)).toBeNull();
+  });
+
   it("limita o arquivo novo a 25 MB e recusa zip", () => {
     expect(LIMITE_ARQUIVO_NOVO_BYTES).toBe(25 * 1024 * 1024);
     expect(arquivoNovoAceito(LIMITE_ARQUIVO_NOVO_BYTES + 1, "laudo.pdf")).toMatch(/25 MB/);

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { hojeBrasil } from "@/domain/demo";
-import { podeEnviarBiblioteca, podeLerDocumento } from "@/domain/leituraDocumento";
+import { podeEnviarBiblioteca, podeLerDocumento, projetoDoCaminho } from "@/domain/leituraDocumento";
 import { clienteNaRestricao } from "@/domain/segunda";
 import { responderLeitura, atorDoPedido } from "@/lib/documentos/ler";
 import { receberArquivo } from "@/lib/documentos/receber";
-import { criarStorage } from "@/lib/documentos/storage";
+import { caminhoAcsa, criarStorage } from "@/lib/documentos/storage";
 import { responder } from "@/lib/http/responder";
 import { obterRepo } from "@/lib/persistencia/obter";
 import { reclassificar, registrarArquivo } from "@/lib/persistencia/servico";
@@ -21,7 +21,13 @@ export async function GET(pedido: Request) {
   return responderLeitura(pedido, {
     autorizar: async (projetoId, perfil, usuarioId) =>
       podeLerDocumento({ perfil, usuarioId, projetoId, membros: await repo.membros(projetoId) }),
-    ler: (caminho) => storage.port.get(caminho),
+    ler: async (caminho) => {
+      if (caminhoAcsa(caminho)) {
+        const projetoId = projetoDoCaminho(caminho);
+        if (!projetoId || !(await repo.hashes(projetoId)).some((versao) => versao.caminho === caminho)) return null;
+      }
+      return storage.port.get(caminho);
+    },
   });
 }
 
