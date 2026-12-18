@@ -280,6 +280,11 @@ export function criarRepoBanco(banco: Banco): Repo {
              join padroes p on p.id = e.padrao_id
              join criterios c on c.id = p.criterio_id
              where e.projeto_id = $1::uuid
+             union
+             select d.id, c.codigo, c.nome
+             from documentos d
+             cross join lateral jsonb_to_recordset(d.criterios_legado) as c(codigo text, nome text)
+             where d.projeto_id = $1::uuid
            ), criterios_agrupados as (
              select documento_id, jsonb_agg(jsonb_build_object('codigo', codigo, 'nome', nome) order by codigo, nome) as criterios
              from criterios_documento
