@@ -417,12 +417,20 @@ export function criarRepoBanco(banco: Banco): Repo {
       const resultado = await banco.transacao((query) => query(SQL_USUARIO_DA_CONTA, [authId, email]));
       const linha = resultado.rows[0];
       if (!linha) return null;
-      return { id: String(linha.id), nome: String(linha.nome), perfil: String(linha.perfil), ativo: linha.ativo === true };
+      return {
+        id: String(linha.id), nome: String(linha.nome), perfil: String(linha.perfil),
+        ativo: linha.ativo === true, trocaPerfil: linha.troca_perfil === true,
+      };
     },
   };
 }
 
-export const SQL_USUARIO_DA_CONTA = "select id, nome, perfil, ativo from app.usuario_da_conta($1::uuid, $2)";
+export const SQL_USUARIO_DA_CONTA = `
+  select c.id, c.nome, c.perfil, c.ativo,
+         (liberacao.usuario_id is not null) as troca_perfil
+  from app.usuario_da_conta($1::uuid, $2) c
+  left join app.troca_perfil_liberacoes liberacao on liberacao.usuario_id = c.id
+`;
 
 function dadosDoJson(bruto: unknown, padroes: Linha[]): DadosRodada {
   const json = (typeof bruto === "string" ? JSON.parse(bruto) : bruto ?? {}) as Record<string, unknown>;

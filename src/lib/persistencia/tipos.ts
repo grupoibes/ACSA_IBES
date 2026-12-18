@@ -85,7 +85,7 @@ export type Repo = {
   usuarioDaConta?(authId: string, email: string): Promise<UsuarioConta | null>;
 };
 
-export type UsuarioConta = { id: string; nome: string; perfil: string; ativo: boolean };
+export type UsuarioConta = { id: string; nome: string; perfil: string; ativo: boolean; trocaPerfil?: boolean };
 
 export class ErroHttp extends Error {
   constructor(

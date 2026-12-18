@@ -3,9 +3,9 @@ import { PERFIS_TELA, type PerfilTela } from "@/domain/demo";
 export const CHAVE_ATOR = "acsas-ator";
 
 /** Ator guardado na aba. Com login real, autenticado é true e o servidor ignora os cabeçalhos. */
-export type AtorTela = PerfilTela & { autenticado?: boolean };
+export type AtorTela = PerfilTela & { autenticado?: boolean; perfisDisponiveis?: string[] };
 
-export type ContaSessao = { usuarioId: string; perfil: string; nome: string; email: string };
+export type ContaSessao = { usuarioId: string; perfil: string; nome: string; email: string; perfisDisponiveis?: string[] };
 export type RespostaSessao = { modo: "autenticado" | "demonstracao"; conta: ContaSessao | null };
 
 export function lerAtor(): AtorTela | null {
@@ -45,6 +45,7 @@ export function atorDaConta(conta: ContaSessao): AtorTela {
     grupo,
     usuarioId: conta.usuarioId,
     autenticado: true,
+    perfisDisponiveis: conta.perfisDisponiveis,
   };
 }
 

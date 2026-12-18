@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { obterRepo } from "@/lib/persistencia/obter";
+import { perfilDaSessao } from "@/domain/perfisSessao";
 import type { Ator } from "@/lib/persistencia/tipos";
 
 type Ambiente = Record<string, string | undefined>;
@@ -14,7 +15,8 @@ export function autenticacaoAtiva(env: Ambiente = process.env): boolean {
   return Boolean(env.ACSAS_DATABASE_URL && env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 }
 
-export type ContaSessao = { usuarioId: string; perfil: string; nome: string; email: string };
+export const COOKIE_PERFIL = "acsas-perfil-ativo";
+export type ContaSessao = { usuarioId: string; perfil: string; nome: string; email: string; perfisDisponiveis: string[] };
 
 /** Cliente do Supabase Auth ligado aos cookies do pedido. Só em route handlers. */
 export async function clienteServidor() {
@@ -45,7 +47,8 @@ export async function contaDaSessao(): Promise<ContaSessao | null> {
   const email = data.user.email ?? "";
   const usuario = (await repo.usuarioDaConta?.(data.user.id, email)) ?? null;
   if (!usuario || !usuario.ativo) return null;
-  return { usuarioId: usuario.id, perfil: usuario.perfil, nome: usuario.nome, email };
+  const escolha = (await cookies()).get(COOKIE_PERFIL)?.value;
+  return { usuarioId: usuario.id, nome: usuario.nome, email, ...perfilDaSessao(usuario, escolha) };
 }
 
 /** Com login real, o ator vem da sessão. Sem conta válida, ator vazio: as regras de acesso recusam. */
