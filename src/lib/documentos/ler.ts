@@ -32,6 +32,7 @@ export async function responderLeitura(
   deps: {
     autorizar: (projetoId: string, perfil: string, usuarioId: string | null) => Promise<boolean>;
     ler: (caminho: string) => Promise<Uint8Array | null>;
+    redirecionar?: (projetoId: string, caminho: string) => Promise<Response | null>;
   },
 ): Promise<Response> {
   const caminho = new URL(pedido.url).searchParams.get("caminho") ?? "";
@@ -44,6 +45,8 @@ export async function responderLeitura(
   if (!liberado) {
     return Response.json({ erro: "Acesso negado a este arquivo." }, { status: 403 });
   }
+  const redirecionamento = await deps.redirecionar?.(projetoId, caminho);
+  if (redirecionamento) return redirecionamento;
   const bytes = await deps.ler(caminho);
   if (!bytes) return Response.json({ erro: "Arquivo não encontrado." }, { status: 404 });
   const mime = mimePorNome(caminho);

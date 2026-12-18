@@ -39,15 +39,15 @@ function storageSupabase(url: string, chave: string): StoragePort {
       if (!resposta.ok) throw new Error(`Storage recusou o arquivo (${resposta.status}).`);
     },
     async get(caminho) {
-      const acsa = caminhoAcsa(caminho);
-      const urlArquivo = acsa ? `${raiz}/storage/v1/object/acsa-migracao/${acsa}` : `${objeto}/${caminho}`;
-      const resposta = await fetch(urlArquivo, { headers: { authorization: `Bearer ${chave}` } });
+      const resposta = await fetch(`${objeto}/${caminho}`, { headers: { authorization: `Bearer ${chave}` } });
       if (resposta.status === 404) return null;
       if (!resposta.ok) throw new Error(`Storage não devolveu o arquivo (${resposta.status}).`);
       return new Uint8Array(await resposta.arrayBuffer());
     },
     async signedUrl(caminho, segundos = URL_ASSINADA_SEGUNDOS) {
-      const resposta = await fetch(`${raiz}/storage/v1/object/sign/documentos/${caminho}`, {
+      const acsa = caminhoAcsa(caminho);
+      const objetoAssinado = acsa ? `acsa-migracao/${acsa}` : `documentos/${caminho}`;
+      const resposta = await fetch(`${raiz}/storage/v1/object/sign/${objetoAssinado}`, {
         method: "POST",
         headers: { authorization: `Bearer ${chave}`, "content-type": "application/json" },
         body: JSON.stringify({ expiresIn: segundos }),

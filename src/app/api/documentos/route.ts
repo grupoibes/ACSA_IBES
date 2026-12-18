@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { hojeBrasil } from "@/domain/demo";
-import { podeEnviarBiblioteca, podeLerDocumento, projetoDoCaminho } from "@/domain/leituraDocumento";
+import { podeEnviarBiblioteca, podeLerDocumento } from "@/domain/leituraDocumento";
 import { clienteNaRestricao } from "@/domain/segunda";
 import { responderLeitura, atorDoPedido } from "@/lib/documentos/ler";
 import { receberArquivo } from "@/lib/documentos/receber";
@@ -21,13 +21,20 @@ export async function GET(pedido: Request) {
   return responderLeitura(pedido, {
     autorizar: async (projetoId, perfil, usuarioId) =>
       podeLerDocumento({ perfil, usuarioId, projetoId, membros: await repo.membros(projetoId) }),
-    ler: async (caminho) => {
-      if (caminhoAcsa(caminho)) {
-        const projetoId = projetoDoCaminho(caminho);
-        if (!projetoId || !(await repo.hashes(projetoId)).some((versao) => versao.caminho === caminho)) return null;
+    redirecionar: async (projetoId, caminho) => {
+      if (!caminhoAcsa(caminho)) return null;
+      const existe = (await repo.hashes(projetoId)).some((versao) => versao.caminho === caminho);
+      if (!existe || storage.nome !== "supabase") return NextResponse.json({ erro: "Arquivo não encontrado." }, { status: 404 });
+      try {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: await storage.port.signedUrl(caminho), "Cache-Control": "private, no-store" },
+        });
+      } catch (erro) {
+        return responder(erro);
       }
-      return storage.port.get(caminho);
     },
+    ler: (caminho) => storage.port.get(caminho),
   });
 }
 
