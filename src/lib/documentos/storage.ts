@@ -55,7 +55,8 @@ function storageSupabase(url: string, chave: string): StoragePort {
       if (!resposta.ok) throw new Error(`Storage não assinou a URL (${resposta.status}).`);
       const corpo = (await resposta.json()) as { signedURL?: string };
       if (!corpo.signedURL) throw new Error("Storage não assinou a URL.");
-      return corpo.signedURL.startsWith("http") ? corpo.signedURL : `${raiz}${corpo.signedURL}`;
+      if (corpo.signedURL.startsWith("/object/")) return `${raiz}/storage/v1${corpo.signedURL}`;
+      return new URL(corpo.signedURL, raiz).toString();
     },
   };
 }

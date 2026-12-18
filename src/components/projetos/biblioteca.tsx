@@ -66,7 +66,13 @@ export function Biblioteca({ slug }: { slug: string }) {
   async function ver(documento: DocumentoRegistro) {
     const versao = documento.versoes.at(-1);
     if (!versao) return;
-    const resposta = await fetch(`/api/documentos?caminho=${encodeURIComponent(versao.caminho)}`, { headers: cabecalhos(sessao!.ator) });
+    const resposta = await fetch(`/api/documentos?caminho=${encodeURIComponent(versao.caminho)}`, {
+      headers: cabecalhos(sessao!.ator),
+    }).catch(() => null);
+    if (!resposta) {
+      setAviso("Não foi possível abrir o arquivo. Tente novamente.");
+      return;
+    }
     if (!resposta.ok) {
       const corpo = (await resposta.json()) as { erro?: string };
       setAviso(corpo.erro ?? "Acesso negado.");

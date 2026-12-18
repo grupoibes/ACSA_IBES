@@ -1,9 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { receberArquivo } from "./receber";
 import { LIMITE_ARQUIVO_NOVO_BYTES, URL_ASSINADA_SEGUNDOS, arquivoNovoAceito, caminhoVersao } from "./regras";
 import { caminhoAcsa, criarStorage, storageEmMemoria } from "./storage";
 
 describe("biblioteca", () => {
+  it("compõe a URL assinada da ACSA a partir do caminho relativo retornado pelo Storage", async () => {
+    const arquivo = `2025-004/anexos/${"a".repeat(64)}.pdf`;
+    const relativo = `/object/sign/acsa-migracao/${arquivo}?token=teste`;
+    const assinar = vi.fn().mockResolvedValue(Response.json({ signedURL: relativo }));
+    vi.stubGlobal("fetch", assinar);
+    try {
+      const storage = criarStorage({ url: "https://exemplo.supabase.co", chave: "teste" });
+      const caminho = `projeto/11111111-1111-4111-8111-111111111111/documentos/acsa/${arquivo}`;
+      expect(await storage.port.signedUrl(caminho)).toBe(`https://exemplo.supabase.co/storage/v1${relativo}`);
+      expect(assinar).toHaveBeenCalledWith(
+        `https://exemplo.supabase.co/storage/v1/object/sign/acsa-migracao/${arquivo}`,
+        expect.objectContaining({ method: "POST" }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("interpreta só caminhos históricos no formato usado pelo acervo ACSA", () => {
     const prefixo = "projeto/11111111-1111-4111-8111-111111111111/documentos/acsa/";
     const arquivo = `${"a".repeat(64)}.pdf`;
