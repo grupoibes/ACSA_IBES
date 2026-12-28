@@ -18,7 +18,9 @@ export async function GET(pedido: Request, contexto: { params: Promise<{ slug: s
   const params = new URL(pedido.url).searchParams;
   const arquivo = params.get("relatorio");
   const ciclo = params.get("ciclo");
-  if ([arquivo, ciclo].some((valor) => valor !== null && (!/^\d+$/.test(valor) || !Number.isSafeInteger(Number(valor))))) {
+  const padrao = params.get("padrao");
+  if ([arquivo, ciclo].some((valor) => valor !== null && (!/^\d+$/.test(valor) || !Number.isSafeInteger(Number(valor)))) ||
+      (padrao !== null && !/^ES \d+ \d{2}\.\d{2}_\d{2}$/.test(padrao))) {
     return NextResponse.json({ erro: "Identificador inválido." }, { status: 400 });
   }
   if (arquivo) {
@@ -37,7 +39,7 @@ export async function GET(pedido: Request, contexto: { params: Promise<{ slug: s
       "Cache-Control": "private, no-store",
     } });
   }
-  const historico = await repo.historicoAcsa?.(projeto.id, ator, ciclo === null ? null : Number(ciclo));
+  const historico = await repo.historicoAcsa?.(projeto.id, ator, ciclo === null ? null : Number(ciclo), padrao);
   return NextResponse.json(historico ?? { ciclos: [], estados: [], evidencias: [], areas: [], descricoes: [], relatorios: [] },
     { headers: { "Cache-Control": "private, no-store" } });
 }

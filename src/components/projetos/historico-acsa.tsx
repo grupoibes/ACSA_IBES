@@ -39,15 +39,17 @@ export function HistoricoAcsa({ slug }: { slug: string }) {
     if (!ator) return;
     const controller = new AbortController();
     setErro("");
-    setDados(null);
-    fetch(ciclo ? `${base}?ciclo=${ciclo}` : base, { headers: cabecalhos(ator), signal: controller.signal })
+    const params = new URLSearchParams();
+    if (ciclo) params.set("ciclo", ciclo);
+    if (padrao) params.set("padrao", padrao);
+    fetch(params.size ? `${base}?${params}` : base, { headers: cabecalhos(ator), signal: controller.signal })
       .then(async (resposta) => {
         if (!resposta.ok) throw new Error();
         setDados(await resposta.json() as Historico);
       })
       .catch(() => { if (!controller.signal.aborted) setErro("Não foi possível ler o histórico."); });
     return () => controller.abort();
-  }, [ator, base, ciclo]);
+  }, [ator, base, ciclo, padrao]);
 
   async function baixar(relatorio: Historico["relatorios"][number]) {
     if (!ator) return;

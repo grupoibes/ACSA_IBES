@@ -139,7 +139,7 @@ export async function importarHistorico(db, lote, { dryRun = false, falharDepois
 
     const relAtuais = new Set((await query("select id_fichero_acsa from public.relatorios_acsa where projeto_id=$1",[projeto.id])).rows.map(v=>Number(v.id_fichero_acsa)));
     const caminhoRel = new Map((await query(`select s.id_fichero_acsa,o.name from public.stg_relatorios s join storage.objects o
-      on o.bucket_id='acsa-migracao' and o.name like replace($1,'/','-')||'/relatorios/%'
+      on o.bucket_id='acsa-migracao' and split_part(o.name,'/',1)=replace($1,'/','-') and split_part(o.name,'/',2)='relatorios'
       and substring(split_part(o.name,'/',3) from '^([0-9]+)[_. -]')=s.id_fichero_acsa::text
       and o.metadata->>'size'=s.tamanho_bytes::text where s.idpry_acsa=$2`,[lote.codigo,lote.idpry_acsa])).rows.map(v=>[Number(v.id_fichero_acsa),v.name]));
     const relNovos = lote.relatorios.filter(v=>!relAtuais.has(v.id_fichero_acsa)).map(v=>({...v,caminho:v.situacao==="disponivel"?caminhoRel.get(v.id_fichero_acsa):null}));

@@ -63,7 +63,7 @@ function storageSupabase(url: string, chave: string): StoragePort {
       return assinar(objetoAssinado, segundos);
     },
     async signedRelatorioAcsa(caminho, segundos = URL_ASSINADA_SEGUNDOS) {
-      if (!/^[0-9]{4}-[0-9]{3}(?:_[A-Z0-9]{1,3})?(?:-C)?\/(?:relatorios[^/]*|certificados)\/[0-9]+[^/\\]*$/i.test(caminho)) {
+      if (!/^[0-9]{4}-[0-9]{3}(?:_[A-Z0-9]{1,3})?(?:-C)?\/relatorios\/[0-9]+[^/\\]*$/i.test(caminho)) {
         throw new Error("Caminho de relatório inválido.");
       }
       return assinar(`acsa-migracao/${caminho.split("/").map(encodeURIComponent).join("/")}`, segundos);

@@ -288,6 +288,15 @@ export function criarRepoBanco(banco: Banco): Repo {
              join criterios c on c.id = p.criterio_id
              where e.projeto_id = $1::uuid
              union
+             select ad.documento_id, c.codigo, c.nome
+             from areas_acsa_documentos ad
+             join areas_melhoria_acsa a on a.id=ad.area_id
+             join ciclos_acsa ci on ci.idaut_acsa=a.idaut_acsa
+             join projetos pr on pr.id=ci.projeto_id
+             join padroes p on p.manual_id=pr.manual_id and p.codigo=a.padrao_codigo
+             join criterios c on c.id=p.criterio_id
+             where ci.projeto_id=$1::uuid
+             union
              select d.id, c.codigo, c.nome
              from documentos d
              cross join lateral jsonb_to_recordset(d.criterios_legado) as c(codigo text, nome text)
@@ -328,7 +337,7 @@ export function criarRepoBanco(banco: Banco): Repo {
       }
       return [...mapa.values()];
     },
-    async historicoAcsa(projetoId, ator, ciclo) {
+    async historicoAcsa(projetoId, ator, ciclo, padrao) {
       const resultado = await comAtor(banco, ator, `
         with escolhido as (
           select idaut_acsa from ciclos_acsa where projeto_id=$1
@@ -341,15 +350,15 @@ export function criarRepoBanco(banco: Banco): Repo {
              'documentos',(select coalesce(jsonb_agg(jsonb_build_object('id',d.id,'nome',d.nome,'situacao',d.situacao_arquivo_acsa) order by d.nome,d.id),'[]')
                            from evidencias_arquivos ea join documentos d on d.id=ea.documento_id and d.projeto_id=ev.projeto_id where ea.evidencia_id=ev.id))
                        order by p.codigo,ev.criada_em,ev.id),'[]')
-             from evidencias ev join escolhido using(idaut_acsa) join padroes p on p.id=ev.padrao_id) evidencias,
+             from evidencias ev join escolhido using(idaut_acsa) join padroes p on p.id=ev.padrao_id where p.codigo=$3) evidencias,
           (select coalesce(jsonb_agg(to_jsonb(h) || jsonb_build_object('documentos',
              (select coalesce(jsonb_agg(jsonb_build_object('id',d.id,'nome',d.nome,'situacao',d.situacao_arquivo_acsa) order by d.nome,d.id),'[]')
               from areas_acsa_documentos ad join documentos d on d.id=ad.documento_id and d.projeto_id=$1 where ad.area_id=h.id))
-             order by h.padrao_codigo,h.id),'[]') from areas_melhoria_acsa h join escolhido using(idaut_acsa)) areas,
-          (select coalesce(jsonb_agg(to_jsonb(h) order by h.padrao_codigo,h.chave),'[]') from descricoes_padrao_acsa h join escolhido using(idaut_acsa)) descricoes,
+             order by h.padrao_codigo,h.id),'[]') from areas_melhoria_acsa h join escolhido using(idaut_acsa) where h.padrao_codigo=$3) areas,
+          (select coalesce(jsonb_agg(to_jsonb(h) order by h.padrao_codigo,h.chave),'[]') from descricoes_padrao_acsa h join escolhido using(idaut_acsa) where h.padrao_codigo=$3) descricoes,
           (select coalesce(jsonb_agg(jsonb_build_object('id',id_fichero_acsa,'nome',nome,'tipo',tipo,'situacao',situacao)
                        order by id_fichero_acsa),'[]') from relatorios_acsa where projeto_id=$1) relatorios
-      `, [projetoId, ciclo]);
+      `, [projetoId, ciclo, padrao]);
       return resultado.rows[0];
     },
     async relatorioAcsa(projetoId, ator, relatorio) {
