@@ -11,7 +11,7 @@ import {
 import type { PadraoCatalogo } from "@/domain/catalogo";
 import { cicloValido, etapaFluxoValida, fluxoDoEstado, ROTULO_ETAPA, type Ciclo, type EtapaFluxo } from "@/domain/rodada";
 import { prazoAutoavaliacao } from "@/lib/regras/prazos";
-import type { Ator, DadosRodada, Repo } from "@/lib/persistencia/tipos";
+import { ErroHttp, type Ator, type DadosRodada, type Repo } from "@/lib/persistencia/tipos";
 
 type Linha = Record<string, unknown>;
 
@@ -71,6 +71,13 @@ async function comAtor(banco: Banco, ator: Ator, sql: string, params: unknown[] 
     await query("set local role app_sessao");
     return query(sql, params);
   });
+}
+
+async function comEvidenciaOperacional(banco: Banco, ator: Ator, sql: string, params: unknown[]) {
+  const resultado = await comAtor(banco, ator,
+    `select op.* from (select id from evidencias where id=$1::uuid and idaut_acsa is null) ativa
+       cross join lateral (${sql.replace("$1::uuid", "ativa.id")}) op`, params);
+  if (!resultado.rows.length) throw new ErroHttp("Evidência indisponível para alteração no fluxo atual.", 409);
 }
 
 function texto(valor: unknown): string | null {
@@ -281,6 +288,15 @@ export function criarRepoBanco(banco: Banco): Repo {
              join criterios c on c.id = p.criterio_id
              where e.projeto_id = $1::uuid
              union
+             select ad.documento_id, c.codigo, c.nome
+             from areas_acsa_documentos ad
+             join areas_melhoria_acsa a on a.id=ad.area_id
+             join ciclos_acsa ci on ci.idaut_acsa=a.idaut_acsa
+             join projetos pr on pr.id=ci.projeto_id
+             join padroes p on p.manual_id=pr.manual_id and p.codigo=a.padrao_codigo
+             join criterios c on c.id=p.criterio_id
+             where ci.projeto_id=$1::uuid
+             union
              select d.id, c.codigo, c.nome
              from documentos d
              cross join lateral jsonb_to_recordset(d.criterios_legado) as c(codigo text, nome text)
@@ -290,9 +306,11 @@ export function criarRepoBanco(banco: Banco): Repo {
              from criterios_documento
              group by documento_id
            )
-           select d.id, d.projeto_id, d.nome, d.classificacao, v.versao, v.arquivo_path, v.sha256, v.tamanho_bytes, v.mime, c.criterios
+           select d.id, d.projeto_id, d.nome, d.classificacao, d.situacao_arquivo_acsa,
+             coalesce(d.enviado_em_acsa,v.enviado_em)::text as data_origem, v.versao, v.arquivo_path, v.sha256, v.tamanho_bytes, v.mime, c.criterios
            from documentos d
-           left join documento_versoes v on v.documento_id = d.id
+           left join documentos copia on copia.projeto_id=d.projeto_id and copia.id_origem_acsa=d.recuperado_de::text
+           left join documento_versoes v on v.documento_id = coalesce(copia.id,d.id)
            left join criterios_agrupados c on c.documento_id = d.id
            where d.projeto_id = $1::uuid
            order by d.created_at, v.versao`,
@@ -309,6 +327,8 @@ export function criarRepoBanco(banco: Banco): Repo {
           classificacao: String(linha.classificacao ?? "Procedimento"),
           versoes: [],
           criterios: Array.isArray(linha.criterios) ? linha.criterios : [],
+          situacaoAcsa: texto(linha.situacao_arquivo_acsa) ?? undefined,
+          dataOrigemAcsa: texto(linha.data_origem) ?? undefined,
         };
         if (linha.versao != null) {
           documento.versoes.push(versaoDaLinha(linha));
@@ -316,6 +336,37 @@ export function criarRepoBanco(banco: Banco): Repo {
         mapa.set(id, documento);
       }
       return [...mapa.values()];
+    },
+    async historicoAcsa(projetoId, ator, ciclo, padrao) {
+      const resultado = await comAtor(banco, ator, `
+        with escolhido as (
+          select idaut_acsa from ciclos_acsa where projeto_id=$1
+            and ($2::bigint is null or idaut_acsa=$2) order by idaut_acsa desc limit 1
+        )
+        select (select idaut_acsa from escolhido) ciclo,
+          (select coalesce(jsonb_agg(idaut_acsa order by idaut_acsa desc),'[]') from ciclos_acsa where projeto_id=$1) ciclos,
+          (select coalesce(jsonb_agg(to_jsonb(h) order by h.padrao_codigo),'[]') from estados_padrao_acsa h join escolhido using(idaut_acsa)) estados,
+          (select coalesce(jsonb_agg(jsonb_build_object('id',ev.id,'padrao_codigo',p.codigo,'descricao',ev.descricao,'data',ev.criada_em,
+             'documentos',(select coalesce(jsonb_agg(jsonb_build_object('id',d.id,'nome',d.nome,'situacao',d.situacao_arquivo_acsa) order by d.nome,d.id),'[]')
+                           from evidencias_arquivos ea join documentos d on d.id=ea.documento_id and d.projeto_id=ev.projeto_id where ea.evidencia_id=ev.id))
+                       order by p.codigo,ev.criada_em,ev.id),'[]')
+             from evidencias ev join escolhido using(idaut_acsa) join padroes p on p.id=ev.padrao_id where p.codigo=$3) evidencias,
+          (select coalesce(jsonb_agg(to_jsonb(h) || jsonb_build_object('documentos',
+             (select coalesce(jsonb_agg(jsonb_build_object('id',d.id,'nome',d.nome,'situacao',d.situacao_arquivo_acsa) order by d.nome,d.id),'[]')
+              from areas_acsa_documentos ad join documentos d on d.id=ad.documento_id and d.projeto_id=$1 where ad.area_id=h.id))
+             order by h.padrao_codigo,h.id),'[]') from areas_melhoria_acsa h join escolhido using(idaut_acsa) where h.padrao_codigo=$3) areas,
+          (select coalesce(jsonb_agg(to_jsonb(h) order by h.padrao_codigo,h.chave),'[]') from descricoes_padrao_acsa h join escolhido using(idaut_acsa) where h.padrao_codigo=$3) descricoes,
+          (select coalesce(jsonb_agg(jsonb_build_object('id',id_fichero_acsa,'nome',nome,'tipo',tipo,'situacao',situacao)
+                       order by id_fichero_acsa),'[]') from relatorios_acsa where projeto_id=$1) relatorios
+      `, [projetoId, ciclo, padrao]);
+      return resultado.rows[0];
+    },
+    async relatorioAcsa(projetoId, ator, relatorio) {
+      const resultado = await comAtor(banco, ator,
+        "select caminho,nome from relatorios_acsa where projeto_id=$1 and id_fichero_acsa=$2 and situacao='disponivel'",
+        [projetoId, relatorio]);
+      const linha = resultado.rows[0];
+      return linha ? { caminho: String(linha.caminho), nome: String(linha.nome) } : null;
     },
     async hashes(projetoId) {
       const resultado = await banco.transacao((query) =>
@@ -361,9 +412,12 @@ export function criarRepoBanco(banco: Banco): Repo {
       const resultado = await banco.transacao(async (query) => {
         const dados = await query(SQL_DADOS, [projetoId]);
         const padroes = await query(SQL_PADROES, [projetoId]);
-        return { dados: dados.rows[0]?.dados, padroes: padroes.rows };
+        const historicas = await query("select id from evidencias where projeto_id=$1 and idaut_acsa is not null", [projetoId]);
+        const ids = new Set(historicas.rows.map(linha => String(linha.id)));
+        const rodada = dadosDoJson(dados.rows[0]?.dados, padroes.rows);
+        return { ...rodada, evidencias: rodada.evidencias.filter(evidencia => !ids.has(evidencia.id)) };
       });
-      return dadosDoJson(resultado.dados, resultado.padroes);
+      return resultado;
     },
     async salvarDiagnostico(registro, ator) {
       await comAtor(banco, ator, SQL_DIAGNOSTICO, [
@@ -390,10 +444,10 @@ export function criarRepoBanco(banco: Banco): Repo {
       await comAtor(banco, ator, SQL_EVIDENCIA, [evidencia.id, evidencia.projetoId, evidencia.padraoId, evidencia.descricao]);
     },
     async vincularEvidencia(evidenciaId, documentoId, ator) {
-      await comAtor(banco, ator, SQL_VINCULO, [evidenciaId, documentoId]);
+      await comEvidenciaOperacional(banco, ator, SQL_VINCULO, [evidenciaId, documentoId]);
     },
     async transitarEvidencia(evidenciaId, etapa, ator) {
-      await comAtor(banco, ator, SQL_TRANSITAR_EVIDENCIA, [evidenciaId, etapa]);
+      await comEvidenciaOperacional(banco, ator, SQL_TRANSITAR_EVIDENCIA, [evidenciaId, etapa]);
     },
     async marcarCumpre(projetoId, padraoId, ciclo, ator) {
       await comAtor(banco, ator, SQL_CUMPRE, [projetoId, padraoId, ciclo]);

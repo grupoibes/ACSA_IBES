@@ -8,6 +8,7 @@ export type StoragePort = {
   put(caminho: string, bytes: Uint8Array, mime: string): Promise<void>;
   get(caminho: string): Promise<Uint8Array | null>;
   signedUrl(caminho: string, segundos?: number): Promise<string>;
+  signedRelatorioAcsa?(caminho: string, segundos?: number): Promise<string>;
 };
 
 export function storageEmMemoria(): StoragePort {
@@ -29,6 +30,18 @@ export function storageEmMemoria(): StoragePort {
 function storageSupabase(url: string, chave: string): StoragePort {
   const raiz = url.replace(/\/$/, "");
   const objeto = `${raiz}/storage/v1/object/documentos`;
+  async function assinar(objetoAssinado: string, segundos: number) {
+    const resposta = await fetch(`${raiz}/storage/v1/object/sign/${objetoAssinado}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${chave}`, "content-type": "application/json" },
+      body: JSON.stringify({ expiresIn: segundos }),
+    });
+    if (!resposta.ok) throw new Error(`Storage não assinou a URL (${resposta.status}).`);
+    const corpo = (await resposta.json()) as { signedURL?: string };
+    if (!corpo.signedURL) throw new Error("Storage não assinou a URL.");
+    if (corpo.signedURL.startsWith("/object/")) return `${raiz}/storage/v1${corpo.signedURL}`;
+    return new URL(corpo.signedURL, raiz).toString();
+  }
   return {
     async put(caminho, bytes, mime) {
       const resposta = await fetch(`${objeto}/${caminho}`, {
@@ -47,16 +60,13 @@ function storageSupabase(url: string, chave: string): StoragePort {
     async signedUrl(caminho, segundos = URL_ASSINADA_SEGUNDOS) {
       const acsa = caminhoAcsa(caminho);
       const objetoAssinado = acsa ? `acsa-migracao/${acsa}` : `documentos/${caminho}`;
-      const resposta = await fetch(`${raiz}/storage/v1/object/sign/${objetoAssinado}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${chave}`, "content-type": "application/json" },
-        body: JSON.stringify({ expiresIn: segundos }),
-      });
-      if (!resposta.ok) throw new Error(`Storage não assinou a URL (${resposta.status}).`);
-      const corpo = (await resposta.json()) as { signedURL?: string };
-      if (!corpo.signedURL) throw new Error("Storage não assinou a URL.");
-      if (corpo.signedURL.startsWith("/object/")) return `${raiz}/storage/v1${corpo.signedURL}`;
-      return new URL(corpo.signedURL, raiz).toString();
+      return assinar(objetoAssinado, segundos);
+    },
+    async signedRelatorioAcsa(caminho, segundos = URL_ASSINADA_SEGUNDOS) {
+      if (!/^[0-9]{4}-[0-9]{3}(?:_[A-Z0-9]{1,3})?(?:-C)?\/relatorios\/[0-9]+[^/\\]*$/i.test(caminho)) {
+        throw new Error("Caminho de relatório inválido.");
+      }
+      return assinar(`acsa-migracao/${caminho.split("/").map(encodeURIComponent).join("/")}`, segundos);
     },
   };
 }

@@ -18,6 +18,7 @@ export function useSessao(): Contexto | null {
 const TELAS: Record<string, string> = {
   ficha: "Ficha do projeto",
   biblioteca: "Biblioteca de documentos",
+  historico: "Histórico da ACSA",
   diagnostico: "Diagnóstico e escopo",
   workflow: "Workflow e prazos",
   usuarios: "Usuários",
@@ -260,6 +261,7 @@ export function Casco({ children }: { children: ReactNode }) {
             {item(`/projetos/${slug}/autoavaliacao`, "Painel da autoavaliação", tela === "autoavaliacao")}
             {item(`/projetos/${slug}/padroes`, "Ficha de autoavaliação", tela === "padrao")}
             {item(`/projetos/${slug}/biblioteca`, "Biblioteca de documentos", tela === "biblioteca")}
+            {item(`/projetos/${slug}/historico`, "Histórico da ACSA", tela === "historico")}
             {item(`/em-breve?tela=Atribuição por critério&slug=${slug}`, "Atribuição por critério", false)}
             {item(`/projetos/${slug}/melhorias`, "Planos de ação", tela === "planos")}
             <h3>Avaliação</h3>

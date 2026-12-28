@@ -47,6 +47,8 @@ export type DadosRodada = {
 
 export type Repo = {
   modo: "sessao" | "banco";
+  historicoAcsa?(projetoId: string, ator: Ator, ciclo: number | null, padrao: string | null): Promise<Record<string, unknown>>;
+  relatorioAcsa?(projetoId: string, ator: Ator, relatorio: number): Promise<{ caminho: string; nome: string } | null>;
   codigosProjeto(): Promise<string[]>;
   codigosOcupados(): Promise<string[]>;
   linhas(hoje: string): Promise<LinhaIndice[]>;
