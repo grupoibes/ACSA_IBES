@@ -178,7 +178,7 @@ export function Biblioteca({ slug }: { slug: string }) {
                 {grupo.documentos.map((documento) => {
                   const versao = documento.versoes.at(-1);
                   return (
-                    <tr key={documento.id}>
+                <tr key={documento.id} id={codigo === (documento.criterios?.[0]?.codigo ?? "sem-criterio") ? `documento-${documento.id}` : undefined}>
                       <td>{documento.nome}</td>
                       <td>
                         {envia ? (
@@ -192,12 +192,14 @@ export function Biblioteca({ slug }: { slug: string }) {
                         )}
                       </td>
                       <td>{versao ? `v${versao.versao}` : "—"}</td>
-                      <td>{versao ? `${versao.nomeArquivo} · ${formatarData(new Date().toISOString())}` : "—"}</td>
+                  <td>{[versao?.nomeArquivo,documento.dataOrigemAcsa ? formatarData(documento.dataOrigemAcsa) : null].filter(Boolean).join(" · ") || "—"}</td>
                       <td>
-                        <button type="button" className="btn sm" onClick={() => void ver(documento)}>
-                          Ver arquivo
-                        </button>
-                        {envia && versao ? (
+                    {documento.situacaoAcsa === "indisponivel_na_origem" ? <p>Arquivo indisponível na plataforma de origem</p> : null}
+                    {documento.situacaoAcsa === "copia_equivalente" ? <p>Cópia equivalente; original indisponível</p> : null}
+                    {versao ? (
+                      <button type="button" className="btn sm" onClick={() => void ver(documento)}>Ver arquivo</button>
+                    ) : null}
+                    {envia && versao && documento.situacaoAcsa !== "copia_equivalente" ? (
                           <label className="btn sm">
                             Nova versão
                             <input

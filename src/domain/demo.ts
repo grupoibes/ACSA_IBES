@@ -109,6 +109,8 @@ export type DocumentoRegistro = {
   classificacao: string;
   versoes: VersaoDocumento[];
   criterios?: { codigo: string; nome: string }[];
+  situacaoAcsa?: string;
+  dataOrigemAcsa?: string;
 };
 
 export type LinhaAuditoria = { tipo: string; acao: "insert" | "update" | "delete"; objeto: string };
