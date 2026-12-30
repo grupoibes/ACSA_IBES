@@ -267,4 +267,3 @@ assert.equal((await db.query("select to_regclass('public.ciclos_acsa') t")).rows
 assert.equal(await count("documentos"),1);
 console.log("Histórico: simulação, rollback, retomada, idempotência, preservação, isolamento e reversão SQL verificados.");
 await db.close();
-
