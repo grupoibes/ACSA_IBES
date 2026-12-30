@@ -548,7 +548,18 @@ create table public.lotes_acsa_itens (
   foreign key (lote, projeto_id) references public.lotes_acsa(lote, projeto_id)
 );
 
+alter table public.lotes_acsa enable row level security;
+alter table public.lotes_acsa_itens enable row level security;
 revoke all on public.lotes_acsa, public.lotes_acsa_itens from public, app_sessao;
+do $$
+declare
+  papel name;
+begin
+  for papel in select rolname from pg_roles where rolname in ('anon', 'authenticated', 'service_role') loop
+    execute format('revoke all on public.lotes_acsa, public.lotes_acsa_itens from %I', papel);
+  end loop;
+end;
+$$;
 
 create function app.registrar_item_lote_acsa() returns trigger
 language plpgsql set search_path = pg_catalog, public

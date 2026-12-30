@@ -99,6 +99,8 @@ await db.query("insert into ciclos_acsa(idaut_acsa,projeto_id) values (101,$1)",
 await db.exec(`begin; select set_config('app.usuario','${usuario}',true); set local role app_sessao;`);
 assert.deepEqual((await db.query("select idaut_acsa from ciclos_acsa order by idaut_acsa")).rows,[{idaut_acsa:10}]);
 assert.equal(await count("areas_acsa_documentos"),2);
+await assert.rejects(db.query("select * from public.lotes_acsa_itens"),/permission denied/);
+await db.exec(`rollback; begin; select set_config('app.usuario','${usuario}',true); set local role app_sessao;`);
 await assert.rejects(db.query("insert into ciclos_acsa values (999,gen_random_uuid())"),/permission denied/);
 await db.query("rollback");
 assert.equal((await db.query("select app.estado_evidencia($1,$2) estado",[projeto,padrao])).rows[0].estado,"ausente");
