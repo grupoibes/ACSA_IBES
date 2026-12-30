@@ -43,7 +43,7 @@ function fonte(tabela) {
 
 function erro(codigo) { return new Error(codigo); }
 
-export async function importarHistorico(db, lote, { dryRun = false, falharDepoisDosDocumentos = false, numeroLote = randomUUID() } = {}) {
+export async function importarHistorico(db, lote, { dryRun = false, falharDepoisDosDocumentos = false, numeroLote = randomUUID(), contagensAprovadas } = {}) {
   const query = (sql, params) => db.query(sql, params);
   await query(dryRun ? "begin transaction read only" : "begin");
   try {
@@ -154,6 +154,9 @@ export async function importarHistorico(db, lote, { dryRun = false, falharDepois
     if (!dryRun && faltam.length) throw erro("Relatórios precisam da transferência verificada antes da transação.");
     await apply("relatorios_acsa",relNovos,`insert into public.relatorios_acsa(id_fichero_acsa,projeto_id,tipo,nome,situacao,caminho)
       select s.id_fichero_acsa,$2,s.tipo,s.nome,s.situacao,s.caminho from ${fonte("relatorios_acsa")} on conflict do nothing`,[projeto.id]);
+    if (!dryRun && contagensAprovadas && !isDeepStrictEqual(resumo, contagensAprovadas)) {
+      throw erro("As contagens do banco mudaram após a simulação. Transação cancelada.");
+    }
     if (!dryRun) {
       await query(`delete from public.lotes_acsa l where l.lote=$1 and l.projeto_id=$2
         and not exists (select 1 from public.lotes_acsa_itens i where i.lote=l.lote and i.projeto_id=l.projeto_id)`,
@@ -282,7 +285,16 @@ async function executar(base,codigo,url,producao) {
   try {
     const plano = await importarHistorico(db,lote,{dryRun:true});
     if (modo === "--dry-run") { console.log(JSON.stringify(plano)); return; }
-    if (producao) await compararSimulacao(producao.csvPlano, plano, lote);
+    if (producao) {
+      await compararSimulacao(producao.csvPlano, plano, lote);
+      await db.query("begin transaction read only");
+      try {
+        const anterior = await db.query(`select 1 from public.lotes_acsa l
+          join public.projetos p on p.id=l.projeto_id
+          where p.codigo=$1 and l.lote=$2`,[codigo,producao.numeroLote]);
+        if (anterior.rowCount) throw erro("O número de lote já foi usado neste projeto.");
+      } finally { await db.query("rollback"); }
+    }
     let enviados = 0;
     if (plano.storage.enviar) {
       const endpoint = producao?.endpoint ?? new URL(process.env.ACSA_HISTORICO_STORAGE_DEV_URL ?? "http://invalid");
@@ -310,7 +322,10 @@ async function executar(base,codigo,url,producao) {
         },
       });
     }
-    const resultado = await importarHistorico(db,lote,{numeroLote:producao?.numeroLote});
+    const resultado = await importarHistorico(db,lote,{
+      numeroLote:producao?.numeroLote,
+      contagensAprovadas:producao ? plano.tabelas : undefined,
+    });
     resultado.storage.enviados = enviados;
     console.log(JSON.stringify(resultado));
   }

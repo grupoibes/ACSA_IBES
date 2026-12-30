@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -133,10 +133,10 @@ const pasta = await mkdtemp(join(tmpdir(),"acsa-historico-teste-"));
 try {
   await mkdir(join(pasta,"projetos","dados"),{recursive:true});
   const bytes = Buffer.from("teste");
-  await writeFile(join(pasta,"projetos","dados","80_modelo.pdf"),bytes);
+  await writeFile(join(pasta,"projetos","dados","80_Relatório de avaliação (ação).pdf"),bytes);
   const objetos = new Map();
   const loteStorage = {codigo:"2000/900",relatorios:[{
-    id_fichero_acsa:80,arquivo_local:"dados/80_modelo.pdf",situacao:"disponivel",
+    id_fichero_acsa:80,arquivo_local:"dados/80_Relatório de avaliação (ação).pdf",situacao:"disponivel",
     tamanho_bytes:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex"),
   }]};
   const fake = {
@@ -148,6 +148,44 @@ try {
   assert.equal(await enviarRelatoriosDev(pasta,loteStorage,fake),0);
   objetos.set("2000-900/relatorios/80.pdf",Buffer.from("outro"));
   await assert.rejects(enviarRelatoriosDev(pasta,loteStorage,fake),/SHA-256/);
+  if (process.argv.includes("--storage-real")) {
+    const endpoint = new URL(process.env.ACSA_HISTORICO_STORAGE_DEV_URL ?? "http://invalid");
+    assert.ok(["localhost","127.0.0.1","[::1]"].includes(endpoint.hostname), "Storage precisa ser local.");
+    assert.ok(process.env.ACSA_HISTORICO_STORAGE_DEV_KEY, "Informe a credencial local no ambiente.");
+    const { createClient } = await import("@supabase/supabase-js");
+    const supabase = createClient(endpoint.origin, process.env.ACSA_HISTORICO_STORAGE_DEV_KEY,
+      {auth:{persistSession:false,autoRefreshToken:false}});
+    const nome = `acsa-teste-${randomUUID()}`;
+    const criado = await supabase.storage.createBucket(nome, {public:false});
+    assert.ifError(criado.error);
+    const bucket = supabase.storage.from(nome);
+    try {
+      const adapter = {
+        async listar(prefixo) {
+          const {data,error} = await bucket.list(prefixo);
+          assert.ifError(error);
+          return data.map(item => ({nome:item.name,bytes:Number(item.metadata?.size)}));
+        },
+        async enviar(caminho, conteudo, tipo) {
+          const {error} = await bucket.upload(caminho, conteudo, {contentType:tipo,upsert:false});
+          assert.ifError(error);
+        },
+        async ler(caminho) {
+          const {data,error} = await bucket.download(caminho);
+          assert.ifError(error);
+          return Buffer.from(await data.arrayBuffer());
+        },
+      };
+      assert.equal(await enviarRelatoriosDev(pasta,loteStorage,adapter),1);
+      assert.equal(await enviarRelatoriosDev(pasta,loteStorage,adapter),0);
+      assert.deepEqual(await adapter.ler("2000-900/relatorios/80.pdf"),bytes);
+      console.log("Storage local real: chave ASCII, leitura, SHA-256 e idempotência verificados.");
+    } finally {
+      assert.ifError((await supabase.storage.emptyBucket(nome)).error);
+      assert.ifError((await supabase.storage.deleteBucket(nome)).error);
+    }
+  }
+
 } finally {
   await rm(pasta,{recursive:true});
 }
