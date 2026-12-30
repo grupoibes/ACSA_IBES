@@ -72,7 +72,7 @@ create table public.relatorios_acsa (
 );
 
 create function app.pode_ler_historico_acsa(alvo uuid)
-returns boolean language sql stable set search_path = '' as $$
+returns boolean language sql stable set search_path = pg_catalog, public as $$
   select app.usuario_atual() is not null and exists (
     select 1 from public.projetos p where p.id=alvo and app.pode_ler_documento(p.id)
   )

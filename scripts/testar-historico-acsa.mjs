@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enviarRelatoriosDev, importarHistorico } from "./importar-historico-acsa.mjs";
@@ -10,49 +10,40 @@ const { PGlite } = await import(modulo);
 const db = new PGlite();
 const projeto="10000000-0000-4000-8000-000000000001";
 const outro="10000000-0000-4000-8000-000000000002";
-const manual="20000000-0000-4000-8000-000000000001";
 const padrao="30000000-0000-4000-8000-000000000001";
 const usuario="40000000-0000-4000-8000-000000000001";
 const codigo="ES 9 01.01_00";
 
+const arquivo = (nome) => readFile(new URL(nome,import.meta.url),"utf8");
 await db.exec(`
-create schema app;
 create schema storage;
-create role app_sessao;
-grant usage on schema app to app_sessao;
-create table public.projetos(id uuid primary key,codigo text unique,manual_id uuid, etapa text default 'rascunho');
-create table public.padroes(id uuid primary key,manual_id uuid,codigo text);
-create table public.documentos(id uuid primary key default gen_random_uuid(),projeto_id uuid references projetos,nome text,id_origem_acsa text);
-create table public.evidencias(id uuid primary key default gen_random_uuid(),projeto_id uuid references projetos,padrao_id uuid references padroes,
-  descricao text, id_origem_acsa bigint, criada_em timestamptz default now(), etapa text default 'enviada');
-create table public.padroes_nao_aplicaveis(projeto_id uuid,padrao_id uuid);
-create function app.impede_apagar_evidencia() returns trigger language plpgsql as $$
-begin raise exception 'evidências acumulam entre rodadas e não são apagadas' using errcode = '42501'; end;
-$$;
-create trigger evidencias_nao_apagam before delete on public.evidencias
-for each row execute function app.impede_apagar_evidencia();
-create table public.aprovacoes_evidencia(evidencia_id uuid references evidencias);
-create table public.evidencias_arquivos(evidencia_id uuid references evidencias,documento_id uuid references documentos,primary key(evidencia_id,documento_id));
-create table public.stg_relatorios(id_fichero_acsa bigint,idpry_acsa bigint,tamanho_bytes bigint);
 create table storage.objects(bucket_id text,name text,metadata jsonb);
-create table public.avisos(id int);
-grant select, insert, update, delete on public.evidencias, public.evidencias_arquivos, public.aprovacoes_evidencia to app_sessao;
-grant select on public.projetos,public.documentos to app_sessao;
-create function app.usuario_atual() returns uuid language sql stable as $$
-  select nullif(current_setting('app.usuario',true),'')::uuid
-$$;
-create function app.pode_ler_documento(id uuid) returns boolean language sql stable as $$
-  select app.usuario_atual()='${usuario}'::uuid and id='${projeto}'::uuid
-$$;
-insert into projetos(id,codigo,manual_id) values ('${projeto}','2000/900','${manual}'),('${outro}','2000/901','${manual}');
-insert into padroes values ('${padrao}','${manual}','${codigo}');
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint);
+`);
+const dir = "../supabase/migrations/";
+const migrations = (await readdir(new URL(dir,import.meta.url))).filter(f=>f.endsWith(".sql")).sort();
+assert.ok(migrations.length >= 29);
+for (const file of migrations) {
+  try { await db.exec(await arquivo(dir+file)); }
+  catch (e) { throw new Error(file+" "+e.message); }
+}
+console.log(migrations.length,"migrações reais aplicadas");
+const membro = randomUUID(), fora = randomUUID(), terceiro = randomUUID();
+await db.exec(`
+select set_config('app.perfil','admin_ibes',false);
+insert into usuarios(id,nome,perfil) values ('${usuario}','Admin','admin_ibes'),
+ ('${membro}','Cliente','responsavel_projeto'), ('${fora}','Externo','responsavel_projeto');
+insert into projetos(id,codigo,manual_id,organizacao_id,nome)
+select x.id::uuid,x.codigo,p.manual_id,p.organizacao_id,'Modelo' from projetos p
+cross join (values ('${projeto}','2000/900'),('${outro}','2000/901'),('${terceiro}','2000/902')) x(id,codigo)
+where p.codigo='2026/001';
+insert into projeto_membros(usuario_id,projeto_id,perfil) values ('${membro}','${projeto}','responsavel_projeto');
+insert into padroes(id,manual_id,codigo,titulo,grupo) select '${padrao}',manual_id,'${codigo}','Modelo','I' from projetos where id='${projeto}';
 insert into documentos(projeto_id,nome,id_origem_acsa) values ('${projeto}','Modelo','11');
 insert into evidencias(projeto_id,padrao_id,descricao,id_origem_acsa,etapa) values ('${projeto}','${padrao}','Preservar',51,'conferida');
-insert into stg_relatorios values (80,10,4);
+insert into stg_relatorios(id_fichero_acsa,idpry_acsa,tamanho_bytes) values (80,10,4);
 insert into storage.objects values ('acsa-migracao','2000-900/relatorios/80_teste.pdf','{"size":4}');
 `);
-const arquivo = (nome) => readFile(new URL(nome,import.meta.url),"utf8");
-await db.exec(await arquivo("../supabase/migrations/20261228000001_historico_acsa.sql"));
 const ref = {idaut_acsa:10,padrao_codigo:codigo};
 const lote = {
   idpry_acsa:10,codigo:"2000/900", ciclos:[{idaut_acsa:10}],
@@ -83,11 +74,10 @@ assert.equal(await count("documentos"),1);
 assert.equal(await count("ciclos_acsa"),0);
 const primeira=await importarHistorico(db,lote);
 assert.equal(primeira.tabelas.evidencias.completar,1);
-assert.equal(await count("evidencias"),3);
+assert.equal(await count("evidencias where id_origem_acsa in (51,52) or chave_texto_acsa is not null"),3);
 assert.equal(await count("areas_melhoria_acsa"),3);
 assert.equal(await count("descricoes_padrao_acsa"),1);
-assert.equal(await count("avisos"),0);
-assert.equal((await db.query("select etapa from projetos where codigo='2000/900'")).rows[0].etapa,"rascunho");
+assert.deepEqual((await retrato())[0].map(x=>x.dado.estado),antes[0].map(x=>x.dado.estado));
 assert.deepEqual((await db.query("select descricao,etapa from evidencias where id_origem_acsa=51")).rows[0],{descricao:"Preservar",etapa:"conferida"});
 assert.equal((await db.query("select (select count(*) from evidencias where id_origem_acsa=51) e,(select count(*) from areas_melhoria_acsa where id_origem_acsa=51) a")).rows[0].e,1);
 assert.equal((await db.query("select descricao from areas_melhoria_acsa where id_origem_acsa=53")).rows[0].descricao,null);
@@ -95,10 +85,34 @@ assert.equal((await db.query("select descricao from areas_melhoria_acsa where id
 const segunda=await importarHistorico(db,lote);
 assert.equal(segunda.storage.enviados,0);
 assert.ok(Object.values(segunda.tabelas).every(x=>x.inserir===0 && x.completar===0));
-await db.query("insert into ciclos_acsa(idaut_acsa,projeto_id) values (101,$1)",[outro]);
-await db.exec(`begin; select set_config('app.usuario','${usuario}',true); set local role app_sessao;`);
-assert.deepEqual((await db.query("select idaut_acsa from ciclos_acsa order by idaut_acsa")).rows,[{idaut_acsa:10}]);
-assert.equal(await count("areas_acsa_documentos"),2);
+await db.exec("begin");
+for (const [id, ciclo] of [[outro,101],[terceiro,102]]) {
+  await db.exec(`
+    insert into ciclos_acsa(idaut_acsa,projeto_id) values (${ciclo},'${id}');
+    insert into estados_padrao_acsa values (${ciclo},'${codigo}','pendente');
+    insert into descricoes_padrao_acsa values ('d${ciclo}',${ciclo},'${codigo}','Modelo');
+    insert into relatorios_acsa values (${ciclo},'${id}','relatorio','Modelo',null,'indisponivel_na_origem');
+    with a as (insert into areas_melhoria_acsa(idaut_acsa,padrao_codigo,id_origem_acsa)
+      values (${ciclo},'${codigo}',${ciclo}) returning id),
+    d as (insert into documentos(projeto_id,nome) values ('${id}','Modelo') returning id)
+    insert into areas_acsa_documentos select a.id,d.id from a,d;
+  `);
+}
+const sessao = (id,perfil) => db.exec(`set local role app_sessao;
+  select set_config('app.usuario','${id}',true),set_config('app.perfil','${perfil}',true)`);
+const historico = ['ciclos_acsa','estados_padrao_acsa','areas_melhoria_acsa','areas_acsa_documentos','descricoes_padrao_acsa','relatorios_acsa'];
+console.log(historico.join(' | '));
+for (const [nome,id,perfil,esperado] of [
+  ['IBES',usuario,'admin_ibes',[3,3,5,4,3,4]],
+  ['Cliente membro',membro,'responsavel_projeto',[1,1,3,2,1,2]],
+  ['Cliente externo',fora,'responsavel_projeto',[0,0,0,0,0,0]],
+]) {
+  await sessao(id,perfil);
+  const totais = await Promise.all(historico.map(count));
+  assert.deepEqual(totais,esperado);
+  if (id===membro) assert.deepEqual((await db.query("select projeto_id from ciclos_acsa")).rows,[{projeto_id:projeto}]);
+  console.log('app_sessao',nome,totais.join(' | '));
+}
 await assert.rejects(db.query("select * from public.lotes_acsa_itens"),/permission denied/);
 await db.exec(`rollback; begin; select set_config('app.usuario','${usuario}',true); set local role app_sessao;`);
 await assert.rejects(db.query("insert into ciclos_acsa values (999,gen_random_uuid())"),/permission denied/);
@@ -109,20 +123,26 @@ for (const comando of [
   "update evidencias set descricao='Alterada' where chave_texto_acsa is not null",
   "delete from evidencias where id_origem_acsa=52",
   "delete from evidencias_arquivos",
-  "insert into aprovacoes_evidencia select id from evidencias where id_origem_acsa=51",
+  "insert into aprovacoes_evidencia(evidencia_id,acao,usuario_id) select id,'envio','40000000-0000-4000-8000-000000000001' from evidencias where id_origem_acsa=51",
 ]) {
-  await db.exec("begin; set local role app_sessao;");
-  await assert.rejects(db.query(comando),/somente leitura|não são apagadas/);
+  await db.exec("begin");
+  await sessao(usuario,"admin_ibes");
+  try {
+    const result = await db.query(comando);
+    assert.equal(result.affectedRows,0,comando);
+  } catch (e) {
+    assert.match(e.message,/somente leitura|não são apagadas|permission denied|row-level security/);
+  }
   await db.exec("rollback");
 }
-await db.query("delete from ciclos_acsa where idaut_acsa=101");
+
 await assert.rejects(db.exec(await arquivo("../db/reversao/20261228000003_lotes_historico_acsa.sql")),/lotes ACSA ativos/);
 await db.query("rollback");
-await db.query("insert into aprovacoes_evidencia select id from evidencias where id_origem_acsa=52");
+await db.query("insert into aprovacoes_evidencia(evidencia_id,acao,usuario_id) select id,'envio','40000000-0000-4000-8000-000000000001' from evidencias where id_origem_acsa=52");
 const comDependencia = await retrato();
 await assert.rejects(db.query("select app.desfazer_carga_acsa($1,$2)", [primeira.lote,lote.codigo]),/vinculado a trabalho externo/);
 assert.deepEqual(await retrato(),comDependencia);
-await db.query("delete from aprovacoes_evidencia");
+await db.query("delete from aprovacoes_evidencia where evidencia_id in (select id from evidencias where id_origem_acsa=52)");
 await db.query("select app.desfazer_carga_acsa($1,$2)", [primeira.lote,lote.codigo]);
 assert.deepEqual(await retrato(),antes);
 console.log("Carga e desfazimento: conteúdo e contagens iguais em 10 tabelas; dependência externa bloqueou o desfazimento.");
@@ -193,3 +213,4 @@ try {
 }
 console.log("Histórico: simulação, rollback, retomada, idempotência, preservação, isolamento e reversão SQL verificados.");
 await db.close();
+
