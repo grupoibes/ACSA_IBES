@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { isDeepStrictEqual } from "node:util";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 const { Client } = pg;
-const [base, codigo, modo] = process.argv.slice(2);
+const [base, codigo, modo, refInformada, numeroLote, csvPlano] = process.argv.slice(2);
 
 async function lerLote(base, codigo) {
   const parser = fileURLToPath(new URL("ler-historico-acsa.py", import.meta.url));
@@ -41,7 +43,7 @@ function fonte(tabela) {
 
 function erro(codigo) { return new Error(codigo); }
 
-export async function importarHistorico(db, lote, { dryRun = false, falharDepoisDosDocumentos = false } = {}) {
+export async function importarHistorico(db, lote, { dryRun = false, falharDepoisDosDocumentos = false, numeroLote = randomUUID() } = {}) {
   const query = (sql, params) => db.query(sql, params);
   await query(dryRun ? "begin transaction read only" : "begin");
   try {
@@ -63,6 +65,10 @@ export async function importarHistorico(db, lote, { dryRun = false, falharDepois
         const result = await query(sql, [JSON.stringify(linhas),...params]);
         if (result.rowCount !== linhas.length) throw erro(`Conflito de identidade em ${tabela}.`);
       }
+    }
+    if (!dryRun) {
+      await query("insert into public.lotes_acsa(lote, projeto_id) values ($1, $2)", [numeroLote, projeto.id]);
+      await query("select set_config('app.acsa_lote',$1,true), set_config('app.acsa_projeto',$2,true)", [numeroLote, projeto.id]);
     }
     conta("projetos",0,Number(projeto.idpry_acsa==null),Number(projeto.idpry_acsa!=null));
     if (!dryRun && projeto.idpry_acsa==null) await query("update public.projetos set idpry_acsa=$1 where id=$2 and idpry_acsa is null",[lote.idpry_acsa,projeto.id]);
@@ -148,8 +154,13 @@ export async function importarHistorico(db, lote, { dryRun = false, falharDepois
     if (!dryRun && faltam.length) throw erro("Relatórios precisam da transferência verificada antes da transação.");
     await apply("relatorios_acsa",relNovos,`insert into public.relatorios_acsa(id_fichero_acsa,projeto_id,tipo,nome,situacao,caminho)
       select s.id_fichero_acsa,$2,s.tipo,s.nome,s.situacao,s.caminho from ${fonte("relatorios_acsa")} on conflict do nothing`,[projeto.id]);
+    if (!dryRun) {
+      await query(`delete from public.lotes_acsa l where l.lote=$1 and l.projeto_id=$2
+        and not exists (select 1 from public.lotes_acsa_itens i where i.lote=l.lote and i.projeto_id=l.projeto_id)`,
+      [numeroLote, projeto.id]);
+    }
     await query(dryRun ? "rollback" : "commit");
-    return { codigo:lote.codigo,tabelas:resumo,storage:{ enviar: faltam.length, enviados:0 }, ambiguas:lote.ambiguas };
+    return { codigo:lote.codigo,lote:dryRun ? null : numeroLote,tabelas:resumo,storage:{ enviar: faltam.length, enviados:0 }, ambiguas:lote.ambiguas };
   } catch (err) {
     await query("rollback");
     throw err;
@@ -175,8 +186,11 @@ export async function enviarRelatoriosDev(base, lote, storage) {
     const arquivo = await realpath(resolve(raiz,rel.arquivo_local.replaceAll("\\","/")));
     const relpath = relative(raiz,arquivo);
     if (isAbsolute(relpath) || relpath.split(/[\\/]/)[0]==="..") throw erro("Caminho fora da extração.");
-    const destino = basename(arquivo);
-    if (!destino.startsWith(`${rel.id_fichero_acsa}_`)) throw erro("ID do arquivo de relatório divergente.");
+    const nomeLocal = basename(arquivo);
+    if (!nomeLocal.startsWith(`${rel.id_fichero_acsa}_`)) throw erro("ID do arquivo de relatório divergente.");
+    const extensao = nomeLocal.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+    if (!extensao) throw erro("Extensão do relatório inválida.");
+    const destino = `${rel.id_fichero_acsa}.${extensao}`;
     const bytes = await readFile(arquivo);
     if (bytes.length !== rel.tamanho_bytes || createHash("sha256").update(bytes).digest("hex") !== rel.sha256) {
       throw erro("Conteúdo do relatório divergente.");
@@ -187,26 +201,97 @@ export async function enviarRelatoriosDev(base, lote, storage) {
   return enviados;
 }
 
+const REF_PRODUCAO = "rkrjmsenzgyjeplsebxb";
+const PILOTOS = new Set(["2017/001", "2025/004", "2025/005_R1"]);
+
+async function compararSimulacao(caminho, plano, lote) {
+  const [cabecalho, ...linhas] = (await readFile(caminho, "utf8")).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
+  if (cabecalho !== "projeto;tabela;inserir;completar;pular;enviar;com_data;sem_data;datas_invalidas") {
+    throw erro("CSV sem o cabeçalho da simulação corrigida.");
+  }
+  const esperado = new Map(Object.entries(plano.tabelas).map(([tabela, contagem]) =>
+    [tabela, [contagem.inserir, contagem.completar, contagem.pular, 0, 0, 0, 0]]));
+  esperado.set("storage_relatorios", [0, 0, 0, plano.storage.enviar, 0, 0, 0]);
+  esperado.set("storage_anexos", [0, 0, lote.documentos.filter(d => d.situacao_arquivo_acsa === "disponivel").length, 0, 0, 0, 0]);
+  const areasComData = lote.areas.filter(area => area.registrada_em).length;
+  const descricoesComData = lote.descricoes.filter(item => item.registrada_em).length;
+  esperado.get("areas_melhoria_acsa").splice(4, 3, areasComData, lote.areas.length - areasComData, lote.datas_invalidas);
+  esperado.get("descricoes_padrao_acsa").splice(4, 2, descricoesComData, lote.descricoes.length - descricoesComData);
+  for (const linha of linhas) {
+    const [projeto, tabela, ...valores] = linha.split(";");
+    if (projeto !== plano.codigo) continue;
+    if (!valores.every(valor => /^\d+$/.test(valor)) || !isDeepStrictEqual(valores.map(Number), esperado.get(tabela))) {
+      throw erro("Plano atual diverge da simulação aprovada. Gravação cancelada.");
+    }
+    esperado.delete(tabela);
+  }
+  if (esperado.size) throw erro("CSV incompleto para o projeto. Gravação cancelada.");
+}
+
 async function main() {
+  if (modo === "--aplicar-producao") {
+    if (!base || refInformada !== REF_PRODUCAO || !PILOTOS.has(codigo)
+      || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(numeroLote ?? "") || !csvPlano || !process.stdin.isTTY) {
+      throw erro("Informe projeto piloto, project ref, número do lote e CSV aprovado em um terminal interativo.");
+    }
+    const url = new URL(process.env.ACSA_HISTORICO_PROD_URL ?? "postgres://invalid");
+    const endpoint = new URL(process.env.ACSA_HISTORICO_STORAGE_PROD_URL ?? "https://invalid");
+    const direta = url.hostname === `db.${REF_PRODUCAO}.supabase.co`;
+    const pooler = url.hostname.endsWith(".pooler.supabase.com") && url.username.endsWith(`.${REF_PRODUCAO}`);
+    if ((!direta && !pooler) || !["postgres:", "postgresql:"].includes(url.protocol)
+      || url.searchParams.get("sslmode") !== "verify-full" || endpoint.origin !== `https://${REF_PRODUCAO}.supabase.co`
+      || !process.env.ACSA_HISTORICO_STORAGE_PROD_KEY) {
+      throw erro("Configure as credenciais dedicadas e os endpoints do projeto aprovado.");
+    }
+    const terminal = createInterface({input:process.stdin,output:process.stdout});
+    const frase = `APLICAR ${codigo} ${numeroLote}`;
+    try {
+      if (await terminal.question(`Digite ${frase} para confirmar: `) !== frase) throw erro("Confirmação incorreta.");
+    } finally { terminal.close(); }
+    await executar(base,codigo,url,{endpoint, chave:process.env.ACSA_HISTORICO_STORAGE_PROD_KEY, numeroLote, csvPlano});
+    return;
+  }
+  if (modo === "--desfazer-carga") {
+    const url = new URL(process.env.ACSA_HISTORICO_DEV_URL ?? "postgres://invalid");
+    validarDev(url);
+    if (!codigo || !refInformada) throw erro("Informe projeto e número do lote local.");
+    const db = new Client({connectionString:url.href});
+    await db.connect();
+    try {
+      const { rows } = await db.query("select app.desfazer_carga_acsa($1,$2) as alteracoes", [refInformada,codigo]);
+      console.log(JSON.stringify({codigo,lote:refInformada,...rows[0]}));
+    } finally { await db.end(); }
+    return;
+  }
   if (!base || !codigo || !["--dry-run","--aplicar-dev"].includes(modo)) throw erro("Uso: node scripts/importar-historico-acsa.mjs <extração> <projeto> --dry-run|--aplicar-dev");
   const url = new URL(process.env.ACSA_HISTORICO_DEV_URL ?? "postgres://invalid");
+  validarDev(url);
+  await executar(base,codigo,url);
+}
+
+function validarDev(url) {
   if (!["localhost","127.0.0.1","[::1]"].includes(url.hostname) || !/^\/acsa_(dev|test)(_|$)/.test(url.pathname)) {
     throw erro("Use apenas o Postgres local de desenvolvimento acsa_dev ou acsa_test.");
   }
+}
+
+async function executar(base,codigo,url,producao) {
   const db = new Client({connectionString:url.href});
   const lote = await lerLote(base,codigo);
   await db.connect();
   try {
     const plano = await importarHistorico(db,lote,{dryRun:true});
     if (modo === "--dry-run") { console.log(JSON.stringify(plano)); return; }
+    if (producao) await compararSimulacao(producao.csvPlano, plano, lote);
     let enviados = 0;
     if (plano.storage.enviar) {
-      const endpoint = new URL(process.env.ACSA_HISTORICO_STORAGE_DEV_URL ?? "http://invalid");
-      if (!["localhost","127.0.0.1","[::1]"].includes(endpoint.hostname) || !process.env.ACSA_HISTORICO_STORAGE_DEV_KEY) {
+      const endpoint = producao?.endpoint ?? new URL(process.env.ACSA_HISTORICO_STORAGE_DEV_URL ?? "http://invalid");
+      const chave = producao?.chave ?? process.env.ACSA_HISTORICO_STORAGE_DEV_KEY;
+      if (!producao && (!["localhost","127.0.0.1","[::1]"].includes(endpoint.hostname) || !chave)) {
         throw erro("Configure somente o Storage local de desenvolvimento.");
       }
       const { createClient } = await import("@supabase/supabase-js");
-      const bucket = createClient(endpoint.origin,process.env.ACSA_HISTORICO_STORAGE_DEV_KEY,
+      const bucket = createClient(endpoint.origin,chave,
         {auth:{persistSession:false,autoRefreshToken:false}}).storage.from("acsa-migracao");
       enviados = await enviarRelatoriosDev(base,lote,{
         async listar(prefixo) {
@@ -225,7 +310,7 @@ async function main() {
         },
       });
     }
-    const resultado = await importarHistorico(db,lote);
+    const resultado = await importarHistorico(db,lote,{numeroLote:producao?.numeroLote});
     resultado.storage.enviados = enviados;
     console.log(JSON.stringify(resultado));
   }

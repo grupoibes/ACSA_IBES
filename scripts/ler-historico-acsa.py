@@ -22,11 +22,19 @@ def normal(raw):
     return re.sub(r"\W+", "", html.unescape(re.sub(r"<[^>]+>", "", raw or "")).lower())
 
 
-def data(raw):
-    for value, fmt in [(r"\b\d{2}/\d{2}/\d{4}\b", "%d/%m/%Y"), (r"\b\d{4}-\d{2}-\d{2}\b", "%Y-%m-%d")]:
-        hit = re.search(value, raw or "")
+def data(raw, invalidas=None):
+    raw = raw or ""
+    hit = re.search(r"\b(\d{2})/(\d{2})/(\d{4}|\d{2})\b", raw)
+    try:
         if hit:
-            return datetime.strptime(hit[0], fmt).date().isoformat()
+            dia, mes, ano = hit.groups()
+            return datetime(int(ano) + (2000 if len(ano) == 2 else 0), int(mes), int(dia)).date().isoformat()
+        iso = re.search(r"\b\d{4}-\d{2}-\d{2}\b", raw)
+        if iso:
+            return datetime.strptime(iso[0], "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        if invalidas is not None:
+            invalidas.append(1)
     return None
 
 
@@ -42,7 +50,7 @@ def registros(arquivo):
 
 def paginas(pasta):
     estados, evidencias, areas = [], collections.defaultdict(list), collections.defaultdict(list)
-    ciclos = {}
+    ciclos, datas_invalidas = {}, []
     for page in sorted((pasta / "paginas").glob("autoevaluaciones.manual.2_idaut*.html")):
         ciclo = int(re.search(r"idaut(\d+)", page.name)[1])
         ciclos[ciclo] = {"idaut_acsa": ciclo}
@@ -54,12 +62,12 @@ def paginas(pasta):
             for label, col, dest in (("POSITIVAS", "10", evidencias), ("MEJORAS", "11", areas)):
                 pattern = rf'(?s)<!-- FILA {label} -->(.*?)<div class="col-xs-{col}">(.*?)<!-- FIN FILA {label} -->'
                 for cab, corpo in re.findall(pattern, bloco):
-                    dest[ciclo, codigo].append((corpo, data(texto(cab))))
-    return ciclos, estados, evidencias, areas
+                    dest[ciclo, codigo].append((corpo, data(texto(cab), datas_invalidas if label == "MEJORAS" else None)))
+    return ciclos, estados, evidencias, areas, len(datas_invalidas)
 
 
 def montar(pasta, projeto, vinculos, documentos, relatorios):
-    ciclos, estados, linhas_ev, linhas_am = paginas(pasta)
+    ciclos, estados, linhas_ev, linhas_am, datas_invalidas = paginas(pasta)
     fases = json.loads(projeto.get("payload") or "{}").get("fases", [])
     for fase in fases:
         if fase["chave"] != "idaut" or fase["id"] not in ciclos:
@@ -76,6 +84,18 @@ def montar(pasta, projeto, vinculos, documentos, relatorios):
                 raise ValueError("Datas divergentes para o mesmo ciclo")
             if valor:
                 ciclo[destino] = valor
+    for ciclo_id, ciclo in ciclos.items():
+        ficha = pasta / "paginas" / f"autoevaluaciones.ficha_idaut{ciclo_id}.html"
+        if not ficha.is_file():
+            continue
+        conteudo = ficha.read_text(encoding="utf-8", errors="replace")
+        for linha in re.findall(r"<li\b[^>]*>(.*?)</li>", conteudo, re.I | re.S):
+            campo = texto(linha)
+            if re.match(r"^(?:[oa] )?autoavaliação começou em\b", campo, re.I):
+                inicio = data(campo)
+                if inicio:
+                    ciclo.setdefault("tipo", "autoavaliacao")
+                    ciclo.setdefault("inicio", inicio)
     grupos = {"evidencia": {}, "area_melhoria": {}}
     for v in vinculos:
         tipo, id_v = v["tipo_vinculo"], v["id_evidencia_acsa"]
@@ -149,7 +169,7 @@ def montar(pasta, projeto, vinculos, documentos, relatorios):
                for r in relatorios]
     return dict(codigo=projeto["codigo"], idpry_acsa=int(projeto["idpry_acsa"]), ciclos=list(ciclos.values()),
                 estados=estados,evidencias=evidencias,areas=areas,descricoes=descricoes,documentos=docs,
-                relatorios=reports, ambiguas=ambiguas)
+                relatorios=reports, ambiguas=ambiguas, datas_invalidas=datas_invalidas)
 
 
 def lotes(base, codigos):
@@ -174,6 +194,10 @@ def resumo(lote):
     am = lote["areas"]
     return dict(codigo=lote["codigo"],idpry_acsa=lote["idpry_acsa"],
                 ciclos=len(lote["ciclos"]),estados=len(lote["estados"]),
+                areas_com_data=sum(bool(a.get("registrada_em")) for a in am),
+                areas_sem_data=sum(not a.get("registrada_em") for a in am),
+                descricoes_com_data=sum(bool(d.get("registrada_em")) for d in lote["descricoes"]),
+                datas_invalidas=lote["datas_invalidas"],
                 evidencias_id=sum("id_origem_acsa" in e for e in ev),
                 evidencias_texto=sum("chave_texto_acsa" in e for e in ev),
                 vinculos_evidencia=sum(len(e["documentos"]) for e in ev),

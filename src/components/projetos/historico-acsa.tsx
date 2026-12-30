@@ -6,9 +6,13 @@ import { cabecalhos } from "@/components/sessao/api";
 
 type Arquivo = { id: string; nome: string; situacao: string | null };
 type Registro = { id?: string; chave?: string; padrao_codigo: string; descricao?: string; titulo?: string; documentos?: Arquivo[] };
+function areaVisivel(area: Registro) {
+  return Boolean(area.titulo?.trim() || area.descricao?.trim() || area.documentos?.length);
+}
+
 type Historico = {
   ciclo: number | null;
-  ciclos: number[];
+  ciclos: { id: number; tipo: string | null; inicio: string | null; fim: string | null }[];
   estados: { padrao_codigo: string; estado: string }[];
   evidencias: Registro[];
   areas: Registro[];
@@ -45,7 +49,8 @@ export function HistoricoAcsa({ slug }: { slug: string }) {
     fetch(params.size ? `${base}?${params}` : base, { headers: cabecalhos(ator), signal: controller.signal })
       .then(async (resposta) => {
         if (!resposta.ok) throw new Error();
-        setDados(await resposta.json() as Historico);
+        const historico = await resposta.json() as Historico;
+        if (!controller.signal.aborted) setDados(historico);
       })
       .catch(() => { if (!controller.signal.aborted) setErro("Não foi possível ler o histórico."); });
     return () => controller.abort();
@@ -72,10 +77,15 @@ export function HistoricoAcsa({ slug }: { slug: string }) {
     {erro ? <p role="alert">{erro}</p> : null}
     {!dados && !erro ? <p>Carregando histórico…</p> : null}
     {dados?.ciclos.length ? <>
-      <label>Ciclo <select value={ciclo || String(dados.ciclo)} onChange={evento => { setCiclo(evento.target.value); setPadrao(""); }}>
-        {dados.ciclos.map(id => <option key={id} value={id}>{id}</option>)}
+      <label>Ciclo <select value={ciclo || String(dados.ciclo)} onChange={evento => { setDados(null); setCiclo(evento.target.value); setPadrao(""); }}>
+        {dados.ciclos.map(({ id, tipo, inicio, fim }) => {
+          const rotulo = tipo === "autoavaliacao" ? "Autoavaliação"
+            : tipo === "acompanhamento" ? "Acompanhamento" : "tipo não informado";
+          const datas = [inicio && `início ${inicio}`, fim && `fim ${fim}`].filter(Boolean);
+          return <option key={id} value={id}>{[`Ciclo ${id}`, rotulo, ...datas].join(" · ")}</option>;
+        })}
       </select></label>
-      <label>Padrão <select value={padrao} onChange={evento => setPadrao(evento.target.value)}>
+      <label>Padrão <select value={padrao} onChange={evento => { setDados(null); setPadrao(evento.target.value); }}>
         <option value="">Selecione um padrão</option>
         {dados.estados.map(estado => <option key={estado.padrao_codigo}>{estado.padrao_codigo}</option>)}
       </select></label>
@@ -85,12 +95,12 @@ export function HistoricoAcsa({ slug }: { slug: string }) {
         <ul>{dados.evidencias.filter(e => e.padrao_codigo === padrao).map(e => <li key={e.id}>{e.descricao}
           <ArquivosHistoricos arquivos={e.documentos} slug={slug} /></li>)}</ul>
         <h2>Áreas de melhoria</h2>
-        <ul>{dados.areas.filter(e => e.padrao_codigo === padrao).map(e => <li key={e.id}>{[e.titulo, e.descricao].filter(Boolean).join(" — ")}
+        <ul>{dados.areas.filter(e => e.padrao_codigo === padrao && areaVisivel(e)).map(e => <li key={e.id}>{[e.titulo, e.descricao].filter(Boolean).join(" — ")}
           <ArquivosHistoricos arquivos={e.documentos} slug={slug} /></li>)}</ul>
-        {dados.descricoes.some(e => e.padrao_codigo === padrao) ? <>
+        {dados.descricoes.some(e => e.padrao_codigo === padrao && e.descricao?.trim()) ? <>
           <h3>Descrição registrada na ACSA</h3>
           <p>A origem não informa a qual área esta descrição pertence.</p>
-          <ul>{dados.descricoes.filter(e => e.padrao_codigo === padrao).map(e => <li key={e.chave}>{e.descricao}</li>)}</ul>
+          <ul>{dados.descricoes.filter(e => e.padrao_codigo === padrao && e.descricao?.trim()).map(e => <li key={e.chave}>{e.descricao}</li>)}</ul>
         </> : null}
       </> : null}
     </> : dados ? <p>Nenhum ciclo histórico registrado.</p> : null}

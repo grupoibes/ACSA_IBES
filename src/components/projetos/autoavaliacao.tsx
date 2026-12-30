@@ -11,6 +11,8 @@ export function Autoavaliacao({ slug }: { slug: string }) {
   if (erro) return <p className="note">{erro}</p>;
   if (!painel) return <p className="muted">Carregando a autoavaliação…</p>;
   const visiveis = painel.linhas.filter((linha) => linha.visivel && linha.aplicavel);
+  const padroesComHistorico = new Set(painel?.evidenciasHistoricas?.map(item => item.padraoId));
+
   return (
     <>
       <div className="phead">
@@ -72,6 +74,7 @@ export function Autoavaliacao({ slug }: { slug: string }) {
                 <td>{linha.grupo}</td>
                 <td>
                   <span className="chip c-neu">{linha.selo}</span>
+                  {padroesComHistorico.has(linha.id) ? <span className="chip c-neu">Histórico ACSA</span> : null}
                   {linha.cumpre ? <span className="chip c-C">Cumpre</span> : null}
                 </td>
               </tr>

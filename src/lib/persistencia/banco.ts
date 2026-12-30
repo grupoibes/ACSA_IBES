@@ -75,7 +75,8 @@ async function comAtor(banco: Banco, ator: Ator, sql: string, params: unknown[] 
 
 async function comEvidenciaOperacional(banco: Banco, ator: Ator, sql: string, params: unknown[]) {
   const resultado = await comAtor(banco, ator,
-    `select op.* from (select id from evidencias where id=$1::uuid and idaut_acsa is null) ativa
+    `select op.* from (select id from evidencias where id=$1::uuid and id_origem_acsa is null
+       and to_jsonb(evidencias)->>'chave_texto_acsa' is null) ativa
        cross join lateral (${sql.replace("$1::uuid", "ativa.id")}) op`, params);
   if (!resultado.rows.length) throw new ErroHttp("Evidência indisponível para alteração no fluxo atual.", 409);
 }
@@ -278,8 +279,10 @@ export function criarRepoBanco(banco: Banco): Repo {
       return resultado.rows.map((linha) => String(linha.projeto_id));
     },
     async documentos(projetoId) {
-      const resultado = await banco.transacao((query) =>
-        query(
+      const resultado = await banco.transacao(async (query) => {
+        const esquema = await query("select to_regclass('public.areas_acsa_documentos') is not null as historico");
+        const incluirAreas = esquema.rows[0]?.historico === true;
+        return query(
           `with criterios_documento as (
              select distinct ea.documento_id, c.codigo, c.nome
              from evidencias e
@@ -287,7 +290,7 @@ export function criarRepoBanco(banco: Banco): Repo {
              join padroes p on p.id = e.padrao_id
              join criterios c on c.id = p.criterio_id
              where e.projeto_id = $1::uuid
-             union
+             ${incluirAreas ? `union
              select ad.documento_id, c.codigo, c.nome
              from areas_acsa_documentos ad
              join areas_melhoria_acsa a on a.id=ad.area_id
@@ -295,7 +298,7 @@ export function criarRepoBanco(banco: Banco): Repo {
              join projetos pr on pr.id=ci.projeto_id
              join padroes p on p.manual_id=pr.manual_id and p.codigo=a.padrao_codigo
              join criterios c on c.id=p.criterio_id
-             where ci.projeto_id=$1::uuid
+             where ci.projeto_id=$1::uuid` : ""}
              union
              select d.id, c.codigo, c.nome
              from documentos d
@@ -306,17 +309,17 @@ export function criarRepoBanco(banco: Banco): Repo {
              from criterios_documento
              group by documento_id
            )
-           select d.id, d.projeto_id, d.nome, d.classificacao, d.situacao_arquivo_acsa,
-             coalesce(d.enviado_em_acsa,v.enviado_em)::text as data_origem, v.versao, v.arquivo_path, v.sha256, v.tamanho_bytes, v.mime, c.criterios
+           select d.id, d.projeto_id, d.nome, d.classificacao, to_jsonb(d)->>'situacao_arquivo_acsa' as situacao_arquivo_acsa,
+             coalesce(to_jsonb(d)->>'enviado_em_acsa',v.enviado_em::text) as data_origem, v.versao, v.arquivo_path, v.sha256, v.tamanho_bytes, v.mime, c.criterios
            from documentos d
-           left join documentos copia on copia.projeto_id=d.projeto_id and copia.id_origem_acsa=d.recuperado_de::text
+           left join documentos copia on copia.projeto_id=d.projeto_id and copia.id_origem_acsa=(to_jsonb(d)->>'recuperado_de')
            left join documento_versoes v on v.documento_id = coalesce(copia.id,d.id)
            left join criterios_agrupados c on c.documento_id = d.id
            where d.projeto_id = $1::uuid
            order by d.created_at, v.versao`,
           [projetoId],
-        ),
-      );
+        );
+      });
       const mapa = new Map<string, DocumentoRegistro>();
       for (const linha of resultado.rows) {
         const id = String(linha.id);
@@ -338,13 +341,17 @@ export function criarRepoBanco(banco: Banco): Repo {
       return [...mapa.values()];
     },
     async historicoAcsa(projetoId, ator, ciclo, padrao) {
+      const esquema = await comAtor(banco, ator, "select to_regclass('public.ciclos_acsa') is not null as historico");
+      if (!esquema.rows[0]?.historico) {
+        return { ciclo: null, ciclos: [], estados: [], evidencias: [], areas: [], descricoes: [], relatorios: [] };
+      }
       const resultado = await comAtor(banco, ator, `
         with escolhido as (
           select idaut_acsa from ciclos_acsa where projeto_id=$1
             and ($2::bigint is null or idaut_acsa=$2) order by idaut_acsa desc limit 1
         )
         select (select idaut_acsa from escolhido) ciclo,
-          (select coalesce(jsonb_agg(idaut_acsa order by idaut_acsa desc),'[]') from ciclos_acsa where projeto_id=$1) ciclos,
+          (select coalesce(jsonb_agg(jsonb_build_object('id',idaut_acsa,'tipo',tipo,'inicio',inicio,'fim',fim) order by idaut_acsa desc),'[]') from ciclos_acsa where projeto_id=$1) ciclos,
           (select coalesce(jsonb_agg(to_jsonb(h) order by h.padrao_codigo),'[]') from estados_padrao_acsa h join escolhido using(idaut_acsa)) estados,
           (select coalesce(jsonb_agg(jsonb_build_object('id',ev.id,'padrao_codigo',p.codigo,'descricao',ev.descricao,'data',ev.criada_em,
              'documentos',(select coalesce(jsonb_agg(jsonb_build_object('id',d.id,'nome',d.nome,'situacao',d.situacao_arquivo_acsa) order by d.nome,d.id),'[]')
@@ -362,6 +369,8 @@ export function criarRepoBanco(banco: Banco): Repo {
       return resultado.rows[0];
     },
     async relatorioAcsa(projetoId, ator, relatorio) {
+      const esquema = await comAtor(banco, ator, "select to_regclass('public.relatorios_acsa') is not null as historico");
+      if (!esquema.rows[0]?.historico) return null;
       const resultado = await comAtor(banco, ator,
         "select caminho,nome from relatorios_acsa where projeto_id=$1 and id_fichero_acsa=$2 and situacao='disponivel'",
         [projetoId, relatorio]);
@@ -412,10 +421,20 @@ export function criarRepoBanco(banco: Banco): Repo {
       const resultado = await banco.transacao(async (query) => {
         const dados = await query(SQL_DADOS, [projetoId]);
         const padroes = await query(SQL_PADROES, [projetoId]);
-        const historicas = await query("select id from evidencias where projeto_id=$1 and idaut_acsa is not null", [projetoId]);
+        const historicas = await query(
+          `select id, padrao_id, descricao from evidencias e where projeto_id=$1
+           and (id_origem_acsa is not null or to_jsonb(e)->>'chave_texto_acsa' is not null)
+           order by id`, [projetoId],
+        );
         const ids = new Set(historicas.rows.map(linha => String(linha.id)));
         const rodada = dadosDoJson(dados.rows[0]?.dados, padroes.rows);
-        return { ...rodada, evidencias: rodada.evidencias.filter(evidencia => !ids.has(evidencia.id)) };
+        return {
+          ...rodada,
+          evidencias: rodada.evidencias.filter(evidencia => !ids.has(evidencia.id)),
+          evidenciasHistoricas: historicas.rows.map(linha => ({
+            id: String(linha.id), padraoId: String(linha.padrao_id), descricao: String(linha.descricao ?? ""),
+          })),
+        };
       });
       return resultado;
     },

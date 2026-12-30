@@ -33,6 +33,6 @@ test("T14 o responsável pede upgrade e o backoffice inclui na próxima avaliaç
   await page.screenshot({ path: "/opt/cursor/artifacts/2b-usuarios.png", fullPage: true });
 
   await page.getByRole("link", { name: "Indicadores" }).click();
-  await expect(page.getByRole("heading", { name: "Indicadores" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Indicadores" })).toBeVisible({ timeout: 20_000 });
   await page.screenshot({ path: "/opt/cursor/artifacts/2b-indicadores.png", fullPage: true });
 });

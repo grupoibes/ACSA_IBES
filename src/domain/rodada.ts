@@ -303,6 +303,7 @@ export type PainelRodada = {
   resumo: ResumoGrupo[];
   diagnostico: DiagnosticoRegistro | null;
   evidencias: EvidenciaRegistro[];
+  evidenciasHistoricas?: Pick<EvidenciaRegistro, "id" | "padraoId" | "descricao">[];
   areas: (AreaRegistro & { codigo: string })[];
   emails: EmailRegistro[];
   auditoria: { tipo: string; acao: string; objeto: string }[];

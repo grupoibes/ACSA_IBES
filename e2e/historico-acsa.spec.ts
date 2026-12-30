@@ -4,7 +4,7 @@ import { entrar } from "./apoio";
 test("exibe o histórico de um padrão sem controles de edição", async ({ page }) => {
   await entrar(page, "Cliente · Responsável pelo upload");
   await page.route(/\/api\/projetos\/2025-009\/historico(?:\?|$)/, route => route.fulfill({ json: {
-    ciclo: 10, ciclos: [10], estados: [{ padrao_codigo: "ES 9 01.01_00", estado: "pendente" }],
+    ciclo: 10, ciclos: [{ id: 10, tipo: null, inicio: null, fim: null }], estados: [{ padrao_codigo: "ES 9 01.01_00", estado: "pendente" }],
     evidencias: [{ id: "e1", padrao_codigo: "ES 9 01.01_00", descricao: "Evidência fictícia" }],
     areas: [{ id: "a1", padrao_codigo: "ES 9 01.01_00", titulo: "Área fictícia",
       documentos: [{ id: "d1", nome: "Arquivo fictício", situacao: "indisponivel_na_origem" }] }],

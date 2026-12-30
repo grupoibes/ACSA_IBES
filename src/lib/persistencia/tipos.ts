@@ -39,6 +39,7 @@ export type DadosRodada = {
   naoAplicaveis: string[];
   respostas: RespostaRegistro[];
   evidencias: EvidenciaRegistro[];
+  evidenciasHistoricas?: Pick<EvidenciaRegistro, "id" | "padraoId" | "descricao">[];
   areas: AreaRegistro[];
   emails: EmailRegistro[];
   auditoria: LinhaAuditoria[];

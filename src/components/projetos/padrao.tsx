@@ -52,6 +52,7 @@ export function FichaPadrao({ slug, padraoId, cicloInicial }: { slug: string; pa
   const { sessao, painel, erro, aviso, setAviso, acao } = usePainel(slug, ciclo);
   const { painel: segunda } = useSegunda(slug);
   const linha = painel?.linhas.find((item) => item.id === padraoId) ?? null;
+  const historicas = painel?.evidenciasHistoricas?.filter(item => item.padraoId === padraoId) ?? [];
   const evidencias = painel?.evidencias.filter((item) => item.padraoId === padraoId) ?? [];
   const areas = painel?.areas.filter((item) => item.padraoId === padraoId) ?? [];
   if (erro) return <p className="note">{erro}</p>;
@@ -193,6 +194,10 @@ export function FichaPadrao({ slug, padraoId, cicloInicial }: { slug: string; pa
             </li>
           ))}
         </ul>
+        {historicas.length ? <>
+          <h3>Histórico ACSA</h3>
+          <ul>{historicas.map(item => <li key={item.id}>{item.descricao}</li>)}</ul>
+        </> : null}
         {painel.pode.enviar ? (
           <form
             className="form"
