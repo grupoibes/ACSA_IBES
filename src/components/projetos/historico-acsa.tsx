@@ -6,6 +6,11 @@ import { cabecalhos } from "@/components/sessao/api";
 
 type Arquivo = { id: string; nome: string; situacao: string | null };
 type Registro = { id?: string; chave?: string; padrao_codigo: string; descricao?: string; titulo?: string; documentos?: Arquivo[] };
+function dataExibida(data: string) {
+  const [ano, mes, dia] = data.split("-");
+  return `${dia}/${mes}/${ano}`;
+}
+
 function areaVisivel(area: Registro) {
   return Boolean(area.titulo?.trim() || area.descricao?.trim() || area.documentos?.length);
 }
@@ -81,8 +86,9 @@ export function HistoricoAcsa({ slug }: { slug: string }) {
         {dados.ciclos.map(({ id, tipo, inicio, fim }) => {
           const rotulo = tipo === "autoavaliacao" ? "Autoavaliação"
             : tipo === "acompanhamento" ? "Acompanhamento" : "tipo não informado";
-          const datas = [inicio && `início ${inicio}`, fim && `fim ${fim}`].filter(Boolean);
-          return <option key={id} value={id}>{[`Ciclo ${id}`, rotulo, ...datas].join(" · ")}</option>;
+          const datas = inicio && fim ? `${dataExibida(inicio)} a ${dataExibida(fim)}`
+            : inicio ? `início ${dataExibida(inicio)}` : fim ? `fim ${dataExibida(fim)}` : null;
+          return <option key={id} value={id}>{[`Ciclo ${id}`, rotulo, datas].filter(Boolean).join(" · ")}</option>;
         })}
       </select></label>
       <label>Padrão <select value={padrao} onChange={evento => { setDados(null); setPadrao(evento.target.value); }}>
