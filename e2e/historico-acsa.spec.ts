@@ -24,3 +24,10 @@ test("exibe o histórico de um padrão sem controles de edição", async ({ page
   await expect(page.getByText(/Arquivo indisponível na plataforma de origem/)).toHaveCount(2);
   await expect(page.getByRole("button", { name: /editar|baixar|chancelar/i })).toHaveCount(0);
 });
+
+test("abre projeto antes da primeira carga", async ({ page }) => {
+  await entrar(page, "Cliente · Responsável pelo upload");
+  await page.goto("/projetos/2025-009/historico");
+  await expect(page.getByText("Nenhum ciclo histórico registrado.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Baixar" })).toHaveCount(0);
+});

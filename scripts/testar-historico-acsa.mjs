@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdir, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { enviarRelatoriosDev, importarHistorico } from "./importar-historico-acsa.mjs";
+import { compararSimulacao, conferirPlano, desfazer, enviarRelatoriosDev, importarHistorico, transferir, validarPlano, validarSessao } from "./importar-historico-acsa.mjs";
 
 const modulo = process.env.ACSA_PGLITE_MODULE || "@electric-sql/pglite";
 const { PGlite } = await import(modulo);
@@ -146,11 +146,6 @@ await db.query("delete from aprovacoes_evidencia where evidencia_id in (select i
 await db.query("select app.desfazer_carga_acsa($1,$2)", [primeira.lote,lote.codigo]);
 assert.deepEqual(await retrato(),antes);
 console.log("Carga e desfazimento: conteúdo e contagens iguais em 10 tabelas; dependência externa bloqueou o desfazimento.");
-await db.exec(await arquivo("../db/reversao/20261228000003_lotes_historico_acsa.sql"));
-await db.exec(await arquivo("../db/reversao/20261228000002_proteger_historico_acsa.sql"));
-await db.exec(await arquivo("../db/reversao/20261228000001_historico_acsa.sql"));
-assert.equal((await db.query("select to_regclass('public.ciclos_acsa') t")).rows[0].t,null);
-assert.equal(await count("documentos"),1);
 const pasta = await mkdtemp(join(tmpdir(),"acsa-historico-teste-"));
 try {
   await mkdir(join(pasta,"projetos","dados"),{recursive:true});
@@ -170,6 +165,60 @@ try {
   assert.equal(await enviarRelatoriosDev(pasta,loteStorage,fake),0);
   objetos.set("2000-900/relatorios/80.pdf",Buffer.from("outro"));
   await assert.rejects(enviarRelatoriosDev(pasta,loteStorage,fake),/SHA-256/);
+  await validarSessao(db);
+  await db.exec("set role app_sessao");
+  await assert.rejects(validarSessao(db),/postgres/);
+  await db.exec("reset role");
+  objetos.clear();
+  const relatorios = [];
+  for (let id=201; id<=205; id++) {
+    const arquivo_local = `dados/${id}_Modelo.pdf`;
+    const conteudo = Buffer.from(String(id));
+    await writeFile(join(pasta,"projetos",arquivo_local),conteudo);
+    relatorios.push({id_fichero_acsa:id,arquivo_local,nome:"Modelo.pdf",tipo:"relatorio",
+      situacao:"disponivel",tamanho_bytes:3,sha256:createHash("sha256").update(conteudo).digest("hex")});
+    await db.query("insert into stg_relatorios(id_fichero_acsa,idpry_acsa,tamanho_bytes) values ($1,10,3)",[id]);
+  }
+  const piloto = {...lote,relatorios,datas_invalidas:0};
+  const storage = {...fake,async enviar(c,b) {
+    await fake.enviar(c,b);
+    await db.query("insert into storage.objects values ('acsa-migracao',$1,$2)",[c,JSON.stringify({size:b.length})]);
+  }};
+  const csv = join(pasta,"aprovado.csv");
+  const simular = ()=>importarHistorico(db,piloto,{dryRun:true});
+  const inicial = await simular();
+  await writeFile(csv,[
+    "projeto;tabela;inserir;completar;pular;enviar;com_data;sem_data;datas_invalidas",
+    ...Object.entries(inicial.tabelas).map(([t,c])=>
+      `2000/900;${t};${c.inserir};${c.completar};${c.pular};0;${t==="areas_melhoria_acsa"?"1;2":t==="descricoes_padrao_acsa"?"0;1":"0;0"};0`),
+    "2000/900;storage_relatorios;0;0;0;5;0;0;0","2000/900;storage_anexos;0;0;1;0;0;0;0",
+  ].join("\n"));
+  assert.deepEqual(await compararSimulacao(csv,inicial,piloto),[]);
+  assert.throws(()=>conferirPlano(inicial),/pendentes/);
+  assert.equal(await transferir(pasta,piloto,storage,inicial),5);
+  const opcoes = {numeroLote:"retomada",contagensAprovadas:inicial.tabelas};
+  await assert.rejects(importarHistorico(db,piloto,{...opcoes,falharDepoisDosDocumentos:true}),/Falha simulada/);
+  assert.deepEqual(await retrato(),antes);
+  assert.equal(objetos.size,5);
+  const tentativa = await simular();
+  const delta = await compararSimulacao(csv,tentativa,piloto);
+  assert.deepEqual(delta.map(d=>[d.tabela,d.aprovado[3],d.atual[3]]),[["storage_relatorios",5,0]]);
+  validarPlano(delta,piloto);
+  assert.throws(()=>validarPlano([{...delta[0],tabela:"documentos"}],piloto),/diverge/);
+  const caminho = "2000-900/relatorios/201.pdf";
+  objetos.set(caminho,Buffer.from("000"));
+  await assert.rejects(transferir(pasta,piloto,storage,tentativa),/SHA-256/);
+  objetos.set(caminho,Buffer.from("201"));
+  assert.equal(await transferir(pasta,piloto,storage,tentativa),0);
+  await importarHistorico(db,piloto,opcoes);
+  const final = await simular();
+  conferirPlano(final);
+  await transferir(pasta,piloto,storage,final,true);
+  assert.equal(await count("relatorios_acsa"),5);
+  console.log("Retomada: 5 enviados, rollback SQL, SHA-256 divergente bloqueado, 0 reenvios, 5 registrados. Conferência: 0 inserir, 0 completar, 0 enviar.");
+  const desfeito = await desfazer(db,piloto.codigo,opcoes.numeroLote);
+  assert.equal(Number(desfeito.alteracoes),desfeito.porTabela.reduce((n,t)=>n+Number(t.alteracoes),0));
+  assert.deepEqual(await retrato(),antes);
   if (process.argv.includes("--storage-real")) {
     const endpoint = new URL(process.env.ACSA_HISTORICO_STORAGE_DEV_URL ?? "http://invalid");
     assert.ok(["localhost","127.0.0.1","[::1]"].includes(endpoint.hostname), "Storage precisa ser local.");
@@ -211,6 +260,11 @@ try {
 } finally {
   await rm(pasta,{recursive:true});
 }
+await db.exec(await arquivo("../db/reversao/20261228000003_lotes_historico_acsa.sql"));
+await db.exec(await arquivo("../db/reversao/20261228000002_proteger_historico_acsa.sql"));
+await db.exec(await arquivo("../db/reversao/20261228000001_historico_acsa.sql"));
+assert.equal((await db.query("select to_regclass('public.ciclos_acsa') t")).rows[0].t,null);
+assert.equal(await count("documentos"),1);
 console.log("Histórico: simulação, rollback, retomada, idempotência, preservação, isolamento e reversão SQL verificados.");
 await db.close();
 

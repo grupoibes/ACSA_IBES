@@ -143,13 +143,20 @@ export async function importarHistorico(db, lote, { dryRun = false, falharDepois
         join public.documentos d on d.projeto_id=c.projeto_id and d.id_origem_acsa=s.doc on conflict do nothing`,[projeto.id]);
     }
 
-    const relAtuais = new Set((await query("select id_fichero_acsa from public.relatorios_acsa where projeto_id=$1",[projeto.id])).rows.map(v=>Number(v.id_fichero_acsa)));
+    const relAtuais = new Map((await query("select id_fichero_acsa,caminho,situacao from public.relatorios_acsa where projeto_id=$1",[projeto.id])).rows.map(v=>[Number(v.id_fichero_acsa),v]));
     const caminhoRel = new Map((await query(`select s.id_fichero_acsa,o.name from public.stg_relatorios s join storage.objects o
       on o.bucket_id='acsa-migracao' and split_part(o.name,'/',1)=replace($1,'/','-') and split_part(o.name,'/',2)='relatorios'
       and substring(split_part(o.name,'/',3) from '^([0-9]+)[_. -]')=s.id_fichero_acsa::text
       and o.metadata->>'size'=s.tamanho_bytes::text where s.idpry_acsa=$2`,[lote.codigo,lote.idpry_acsa])).rows.map(v=>[Number(v.id_fichero_acsa),v.name]));
+    for (const rel of lote.relatorios) {
+      const registrado = relAtuais.get(rel.id_fichero_acsa);
+      if (registrado && (registrado.situacao !== rel.situacao ||
+        (rel.situacao === "disponivel" && registrado.caminho !== caminhoRel.get(rel.id_fichero_acsa)))) {
+        throw erro("Relatório registrado diverge do Storage ou da extração.");
+      }
+    }
     const relNovos = lote.relatorios.filter(v=>!relAtuais.has(v.id_fichero_acsa)).map(v=>({...v,caminho:v.situacao==="disponivel"?caminhoRel.get(v.id_fichero_acsa):null}));
-    const faltam = relNovos.filter(v=>v.situacao==="disponivel" && !v.caminho);
+    const faltam = lote.relatorios.filter(v=>v.situacao==="disponivel" && !caminhoRel.has(v.id_fichero_acsa));
     conta("relatorios_acsa",relNovos.length,0,lote.relatorios.length-relNovos.length);
     if (!dryRun && faltam.length) throw erro("Relatórios precisam da transferência verificada antes da transação.");
     await apply("relatorios_acsa",relNovos,`insert into public.relatorios_acsa(id_fichero_acsa,projeto_id,tipo,nome,situacao,caminho)
@@ -170,22 +177,24 @@ export async function importarHistorico(db, lote, { dryRun = false, falharDepois
   }
 }
 
-export async function enviarRelatoriosDev(base, lote, storage) {
+export async function enviarRelatoriosDev(base, lote, storage, verificar=false, esperado) {
   const prefixo = `${lote.codigo.replace("/", "-")}/relatorios`;
   const raiz = await realpath(resolve(base,"projetos"));
   const existentes = await storage.listar(prefixo);
-  let enviados = 0;
+  const pendentes = [];
   for (const rel of lote.relatorios) {
     if (rel.situacao !== "disponivel") continue;
     const associados = existentes.filter(item=>item.nome.match(/^([0-9]+)[_. -]/)?.[1]===String(rel.id_fichero_acsa));
     if (associados.length === 1 && associados[0].bytes === rel.tamanho_bytes) {
       const caminho = `${prefixo}/${associados[0].nome}`;
-      if (createHash("sha256").update(await storage.ler(caminho)).digest("hex") !== rel.sha256) {
+      const conteudo = await storage.ler(caminho);
+      if (conteudo.length !== rel.tamanho_bytes || createHash("sha256").update(conteudo).digest("hex") !== rel.sha256) {
         throw erro("SHA-256 do relatório existente diverge.");
       }
       continue;
     }
     if (associados.length) throw erro("Objeto de relatório divergente.");
+    if (verificar) throw erro("Relatório ausente no Storage.");
     const arquivo = await realpath(resolve(raiz,rel.arquivo_local.replaceAll("\\","/")));
     const relpath = relative(raiz,arquivo);
     if (isAbsolute(relpath) || relpath.split(/[\\/]/)[0]==="..") throw erro("Caminho fora da extração.");
@@ -198,16 +207,17 @@ export async function enviarRelatoriosDev(base, lote, storage) {
     if (bytes.length !== rel.tamanho_bytes || createHash("sha256").update(bytes).digest("hex") !== rel.sha256) {
       throw erro("Conteúdo do relatório divergente.");
     }
-    await storage.enviar(`${prefixo}/${destino}`,bytes,rel.mime || "application/octet-stream");
-    enviados++;
+    pendentes.push([`${prefixo}/${destino}`,bytes,rel.mime || "application/octet-stream"]);
   }
-  return enviados;
+  if (esperado !== undefined && pendentes.length !== esperado) throw erro("Storage diverge do plano. Simule novamente.");
+  for (const args of pendentes) await storage.enviar(...args);
+  return pendentes.length;
 }
 
 const REF_PRODUCAO = "rkrjmsenzgyjeplsebxb";
 const PILOTOS = new Set(["2017/001", "2025/004", "2025/005_R1"]);
 
-async function compararSimulacao(caminho, plano, lote) {
+export async function compararSimulacao(caminho, plano, lote) {
   const [cabecalho, ...linhas] = (await readFile(caminho, "utf8")).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   if (cabecalho !== "projeto;tabela;inserir;completar;pular;enviar;com_data;sem_data;datas_invalidas") {
     throw erro("CSV sem o cabeçalho da simulação corrigida.");
@@ -220,38 +230,106 @@ async function compararSimulacao(caminho, plano, lote) {
   const descricoesComData = lote.descricoes.filter(item => item.registrada_em).length;
   esperado.get("areas_melhoria_acsa").splice(4, 3, areasComData, lote.areas.length - areasComData, lote.datas_invalidas);
   esperado.get("descricoes_padrao_acsa").splice(4, 2, descricoesComData, lote.descricoes.length - descricoesComData);
+  const diferencas = [];
   for (const linha of linhas) {
     const [projeto, tabela, ...valores] = linha.split(";");
     if (projeto !== plano.codigo) continue;
-    if (!valores.every(valor => /^\d+$/.test(valor)) || !isDeepStrictEqual(valores.map(Number), esperado.get(tabela))) {
-      throw erro("Plano atual diverge da simulação aprovada. Gravação cancelada.");
+    if (!esperado.has(tabela) || valores.length !== 7 || !valores.every(valor => /^\d+$/.test(valor))) {
+      throw erro("Linha inválida ou duplicada no CSV.");
     }
+    const aprovado = valores.map(Number);
+    const atual = esperado.get(tabela);
+    if (!isDeepStrictEqual(aprovado, atual)) diferencas.push({tabela, aprovado, atual});
     esperado.delete(tabela);
   }
-  if (esperado.size) throw erro("CSV incompleto para o projeto. Gravação cancelada.");
+  if (esperado.size) throw erro("CSV incompleto para o projeto.");
+  return diferencas;
+}
+
+export function validarPlano(diferencas,lote) {
+  for (const {tabela,aprovado,atual} of diferencas) {
+    const disponiveis = lote.relatorios.filter(r=>r.situacao==="disponivel").length;
+    if (tabela !== "storage_relatorios" || aprovado[3] !== disponiveis || atual[3] >= aprovado[3]
+      || aprovado.some((v,i)=>i!==3 && v!==atual[i])) {
+      throw erro("Plano diverge do CSV aprovado.");
+    }
+  }
+}
+
+export function conferirPlano(plano) {
+  if (plano.storage.enviar || Object.values(plano.tabelas).some(t=>t.inserir || t.completar)) {
+    throw erro("Conferência encontrou alterações pendentes.");
+  }
+}
+
+export async function validarSessao(db) {
+  const {rows} = await db.query(`select session_user='postgres' and current_user='postgres'
+    and current_setting('role')='none' as ok`);
+  if (!rows[0]?.ok) throw erro("Use postgres sem SET ROLE.");
+}
+
+async function conectar() {
+  const url = new URL(process.env.ACSA_HISTORICO_PROD_URL ?? "postgres://invalid");
+  const direta = url.hostname === `db.${REF_PRODUCAO}.supabase.co` && url.username === "postgres";
+  const pooler = url.hostname.endsWith(".pooler.supabase.com") && url.username === `postgres.${REF_PRODUCAO}`;
+  const ca = url.searchParams.get("sslrootcert");
+  if ((!direta && !pooler) || !["postgres:", "postgresql:"].includes(url.protocol)
+    || (url.port && url.port !== "5432") || url.pathname !== "/postgres"
+    || url.searchParams.get("sslmode") !== "verify-full" || !ca || !isAbsolute(ca)
+    || [...url.searchParams.keys()].length !== 2 || !url.password) {
+    throw erro("Confira projeto, postgres, porta 5432, verify-full e sslrootcert absoluto.");
+  }
+  // Evita que parâmetros da URL sobrescrevam as opções TLS do pg.
+  const db = new Client({host:url.hostname,port:5432,user:url.username,database:"postgres",
+    password:decodeURIComponent(url.password),ssl:{ca:await readFile(ca,"utf8"),rejectUnauthorized:true,servername:url.hostname}});
+  try {
+    await db.connect();
+    await validarSessao(db);
+    if (!db.connection.stream.authorized) throw erro("Certificado não autorizado.");
+    return db;
+  } catch (e) { await db.end(); throw e; }
+}
+
+async function confirmar(acao) {
+  const terminal = createInterface({input:process.stdin,output:process.stdout});
+  const frase = `${acao} ${codigo} ${numeroLote}`;
+  try {
+    if (await terminal.question(`Digite ${frase} para confirmar: `) !== frase) throw erro("Confirmação incorreta.");
+  } finally { terminal.close(); }
+}
+
+export async function desfazer(db,codigo,lote) {
+  await db.query("begin");
+  try {
+    const {rows} = await db.query("select app.desfazer_carga_acsa($1,$2) as alteracoes",[lote,codigo]);
+    const itens = await db.query(`select i.tabela,count(*) as alteracoes from public.lotes_acsa_itens i
+      join public.projetos p on p.id=i.projeto_id where i.lote=$1 and p.codigo=$2 group by 1 order by 1`,[lote,codigo]);
+    await db.query("commit");
+    return {codigo,lote,...rows[0],porTabela:itens.rows};
+  } catch (e) { await db.query("rollback"); throw e; }
 }
 
 async function main() {
-  if (modo === "--aplicar-producao") {
+  if (["--aplicar-producao","--desfazer-producao","--simular-producao","--conferir-producao","--testar-conexao"].includes(modo)) {
+    const aplicar = modo==="--aplicar-producao", reverter = modo==="--desfazer-producao";
     if (!base || refInformada !== REF_PRODUCAO || !PILOTOS.has(codigo)
-      || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(numeroLote ?? "") || !csvPlano || !process.stdin.isTTY) {
-      throw erro("Informe projeto piloto, project ref, número do lote e CSV aprovado em um terminal interativo.");
+      || ((aplicar || reverter) && (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(numeroLote ?? "") || !process.stdin.isTTY))
+      || ((aplicar || modo==="--simular-producao") && !csvPlano)) {
+      throw erro("Confira projeto piloto, ref, lote, CSV e terminal interativo para gravação.");
     }
-    const url = new URL(process.env.ACSA_HISTORICO_PROD_URL ?? "postgres://invalid");
-    const endpoint = new URL(process.env.ACSA_HISTORICO_STORAGE_PROD_URL ?? "https://invalid");
-    const direta = url.hostname === `db.${REF_PRODUCAO}.supabase.co`;
-    const pooler = url.hostname.endsWith(".pooler.supabase.com") && url.username.endsWith(`.${REF_PRODUCAO}`);
-    if ((!direta && !pooler) || !["postgres:", "postgresql:"].includes(url.protocol)
-      || url.searchParams.get("sslmode") !== "verify-full" || endpoint.origin !== `https://${REF_PRODUCAO}.supabase.co`
-      || !process.env.ACSA_HISTORICO_STORAGE_PROD_KEY) {
-      throw erro("Configure as credenciais dedicadas e os endpoints do projeto aprovado.");
-    }
-    const terminal = createInterface({input:process.stdin,output:process.stdout});
-    const frase = `APLICAR ${codigo} ${numeroLote}`;
+    const db = await conectar();
     try {
-      if (await terminal.question(`Digite ${frase} para confirmar: `) !== frase) throw erro("Confirmação incorreta.");
-    } finally { terminal.close(); }
-    await executar(base,codigo,url,{endpoint, chave:process.env.ACSA_HISTORICO_STORAGE_PROD_KEY, numeroLote, csvPlano});
+      if (modo==="--testar-conexao") {
+        console.log(REF_PRODUCAO,"postgres, role none, TLS verify-full OK");
+        return;
+      }
+      if (reverter) {
+        await confirmar("DESFAZER");
+        console.log(JSON.stringify(await desfazer(db,codigo,numeroLote)));
+        return;
+      }
+      await executar(db,base,codigo,true);
+    } finally { await db.end(); }
     return;
   }
   if (modo === "--desfazer-carga") {
@@ -269,7 +347,9 @@ async function main() {
   if (!base || !codigo || !["--dry-run","--aplicar-dev"].includes(modo)) throw erro("Uso: node scripts/importar-historico-acsa.mjs <extração> <projeto> --dry-run|--aplicar-dev");
   const url = new URL(process.env.ACSA_HISTORICO_DEV_URL ?? "postgres://invalid");
   validarDev(url);
-  await executar(base,codigo,url);
+  const db = new Client({connectionString:url.href});
+  await db.connect();
+  try { await executar(db,base,codigo,false); } finally { await db.end(); }
 }
 
 function validarDev(url) {
@@ -278,58 +358,65 @@ function validarDev(url) {
   }
 }
 
-async function executar(base,codigo,url,producao) {
-  const db = new Client({connectionString:url.href});
+async function storageRelatorios(producao) {
+  const endpoint = new URL(producao ? process.env.ACSA_HISTORICO_STORAGE_PROD_URL : process.env.ACSA_HISTORICO_STORAGE_DEV_URL);
+  const chave = producao ? process.env.ACSA_HISTORICO_STORAGE_PROD_KEY : process.env.ACSA_HISTORICO_STORAGE_DEV_KEY;
+  if (!chave || (producao ? endpoint.origin !== `https://${REF_PRODUCAO}.supabase.co`
+    : !["localhost","127.0.0.1","[::1]"].includes(endpoint.hostname))) throw erro("Confira o Storage do ambiente.");
+  const { createClient } = await import("@supabase/supabase-js");
+  const bucket = createClient(endpoint.origin,chave,
+    {auth:{persistSession:false,autoRefreshToken:false}}).storage.from("acsa-migracao");
+  return {
+    async listar(prefixo) {
+      const {data,error}=await bucket.list(prefixo,{limit:1000});
+      if(error || data.length===1000) throw erro("Não foi possível listar o lote de relatórios.");
+      return data.map(item=>({nome:item.name,bytes:Number(item.metadata?.size)}));
+    },
+    async enviar(path,bytes,contentType) {
+      const {error}=await bucket.upload(path,bytes,{contentType,upsert:false});
+      if(error) throw erro("Falha no envio verificado do relatório.");
+    },
+    async ler(path) {
+      const {data,error}=await bucket.download(path);
+      if(error) throw erro("Não foi possível verificar o relatório existente.");
+      return Buffer.from(await data.arrayBuffer());
+    },
+  };
+}
+
+export async function transferir(base,lote,storage,plano,verificar=false) {
+  return enviarRelatoriosDev(base,lote,storage,verificar,plano.storage.enviar);
+}
+
+async function executar(db,base,codigo,producao) {
   const lote = await lerLote(base,codigo);
-  await db.connect();
-  try {
-    const plano = await importarHistorico(db,lote,{dryRun:true});
-    if (modo === "--dry-run") { console.log(JSON.stringify(plano)); return; }
-    if (producao) {
-      await compararSimulacao(producao.csvPlano, plano, lote);
-      await db.query("begin transaction read only");
-      try {
-        const anterior = await db.query(`select 1 from public.lotes_acsa l
-          join public.projetos p on p.id=l.projeto_id
-          where p.codigo=$1 and l.lote=$2`,[codigo,producao.numeroLote]);
-        if (anterior.rowCount) throw erro("O número de lote já foi usado neste projeto.");
-      } finally { await db.query("rollback"); }
-    }
-    let enviados = 0;
-    if (plano.storage.enviar) {
-      const endpoint = producao?.endpoint ?? new URL(process.env.ACSA_HISTORICO_STORAGE_DEV_URL ?? "http://invalid");
-      const chave = producao?.chave ?? process.env.ACSA_HISTORICO_STORAGE_DEV_KEY;
-      if (!producao && (!["localhost","127.0.0.1","[::1]"].includes(endpoint.hostname) || !chave)) {
-        throw erro("Configure somente o Storage local de desenvolvimento.");
-      }
-      const { createClient } = await import("@supabase/supabase-js");
-      const bucket = createClient(endpoint.origin,chave,
-        {auth:{persistSession:false,autoRefreshToken:false}}).storage.from("acsa-migracao");
-      enviados = await enviarRelatoriosDev(base,lote,{
-        async listar(prefixo) {
-          const {data,error}=await bucket.list(prefixo,{limit:1000});
-          if(error || data.length===1000) throw erro("Não foi possível listar o lote de relatórios.");
-          return data.map(item=>({nome:item.name,bytes:Number(item.metadata?.size)}));
-        },
-        async enviar(path,bytes,contentType) {
-          const {error}=await bucket.upload(path,bytes,{contentType,upsert:false});
-          if(error) throw erro("Falha no envio verificado do relatório.");
-        },
-        async ler(path) {
-          const {data,error}=await bucket.download(path);
-          if(error) throw erro("Não foi possível verificar o relatório existente.");
-          return Buffer.from(await data.arrayBuffer());
-        },
-      });
-    }
-    const resultado = await importarHistorico(db,lote,{
-      numeroLote:producao?.numeroLote,
-      contagensAprovadas:producao ? plano.tabelas : undefined,
-    });
-    resultado.storage.enviados = enviados;
-    console.log(JSON.stringify(resultado));
+  const plano = await importarHistorico(db,lote,{dryRun:true});
+  if (modo === "--dry-run") { console.log(JSON.stringify(plano)); return; }
+  const conferir = modo==="--conferir-producao";
+  if (conferir) {
+    console.log(JSON.stringify(plano));
+    conferirPlano(plano);
+  } else if (producao) {
+    const diferencas = await compararSimulacao(csvPlano,plano,lote);
+    console.log(JSON.stringify({plano,diferencas}));
+    if (modo==="--simular-producao") return;
+    validarPlano(diferencas,lote);
+    const anterior = await db.query(`select 1 from public.lotes_acsa l join public.projetos p on p.id=l.projeto_id
+      where p.codigo=$1 and l.lote=$2`,[codigo,numeroLote]);
+    if (anterior.rowCount) throw erro("Lote já usado neste projeto.");
+    await confirmar("APLICAR");
   }
-  finally { await db.end(); }
+  let enviados = 0;
+  if (plano.storage.enviar || (producao && lote.relatorios.some(r=>r.situacao==="disponivel"))) {
+    enviados = await transferir(base,lote,await storageRelatorios(producao),plano,conferir);
+  }
+  if (conferir) { console.log("Zero alterações. Relatórios disponíveis verificados por ID, tamanho e SHA-256."); return; }
+  const resultado = await importarHistorico(db,lote,{
+    numeroLote:producao ? numeroLote : undefined,
+    contagensAprovadas:producao ? plano.tabelas : undefined,
+  });
+  resultado.storage.enviados = enviados;
+  console.log(JSON.stringify(resultado));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url).toLowerCase()===process.argv[1].toLowerCase()) {
